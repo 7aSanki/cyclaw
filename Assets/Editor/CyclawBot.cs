@@ -70,7 +70,7 @@ namespace Cyclaw.EditorTools
             foreach (var c in Object.FindObjectsByType<KoganeiCatHazard>())
                 Note(c, Physics.OverlapSphereNonAlloc(c.transform.position + Vector3.up * 0.4f, 0.12f, _buf, CyclawLayers.WorldMask));
             foreach (var c in Object.FindObjectsByType<TrafficCar>())
-                if ((c.transform.position - gm.player.transform.position).sqrMagnitude < 90f * 90f)
+                if (c.Kind <= CarKind.Garbage && (c.transform.position - gm.player.transform.position).sqrMagnitude < 90f * 90f)
                     Note(c, Physics.OverlapBoxNonAlloc(c.transform.position + c.transform.up * 1.0f, new Vector3(0.75f, 0.35f, 1.6f), _buf, c.transform.rotation, CyclawLayers.WorldMask));
         }
 
@@ -98,7 +98,10 @@ namespace Cyclaw.EditorTools
             // Steering: pure pursuit on the riding line, moved right around road works
             float look = 4f + p.CurrentSpeed * 0.9f, lane = KoganeiMapAnchor.LeftLaneOffset;
             if (Lawful)
-                foreach (var c in Object.FindObjectsByType<ConeZone>()) if (gm.PlayerS > c.S - 16f && gm.PlayerS < c.S + 13f) lane = -2.5f;
+                {
+                foreach (var c in Object.FindObjectsByType<RoadWorksZone>()) if (gm.PlayerS > c.S - 12f && gm.PlayerS < c.S + 17f) lane = -1.4f;
+                foreach (var c in Object.FindObjectsByType<TrafficCar>()) if (c.IsEmergency) lane = -4.6f;
+            }
             Vector3 target = gm.mapAnchor.SampleRouteByDistance(gm.PlayerS + look, lane, out _);
             float ang = Vector3.SignedAngle(p.transform.forward, Vector3.ProjectOnPlane(target - p.transform.position, Vector3.up), Vector3.up);
             float steer = Mathf.Clamp(ang / 16f, -1f, 1f);
@@ -128,7 +131,7 @@ namespace Cyclaw.EditorTools
                         {
                             _look += Time.deltaTime;
                             if (_look > 0.4f && !p.IsLookingAround && Time.time - p.LastLookCheckTime > 3f) p.TriggerSafetyLook();
-                            if (_look > 1.8f) { _cleared.Add(z); _look = 0f; }
+                            if (_look > BicycleController.LookSeconds + 1.2f) { _cleared.Add(z); _look = 0f; }
                         }
                     }
                 }
@@ -136,6 +139,19 @@ namespace Cyclaw.EditorTools
                 {
                     float lat = Vector3.Dot(c.transform.position - p.transform.position, p.transform.right), d = c.S - front;
                     if (d > 0f && d < 20f && lat > -2.6f && lat < 1.4f) gap = Mathf.Min(gap, d - 2f);
+                }
+                foreach (var w in Object.FindObjectsByType<RoadWorksZone>()) { float d = w.S - 8f - front; if (d > -0.5f && d < 30f && w.Holds(true)) gap = Mathf.Min(gap, d); }
+                foreach (var c in Object.FindObjectsByType<TrafficCar>())
+                {
+                    Vector3 q = p.transform.InverseTransformPoint(c.transform.position);
+                    if (c.Hold && q.z > 0f && q.z < 40f && Mathf.Abs(q.x) < 4f) gap = Mathf.Min(gap, q.z - c.Half - 3.5f);
+                    if (!c.Hold && q.z > 0f && q.z < 30f && Mathf.Abs(q.x) < 1.5f) gap = Mathf.Min(gap, q.z - c.Half - 1.6f + Mathf.Max(0f, Vector3.Dot(c.Velocity, p.transform.forward)) * 0.8f);
+                    if (c.IsEmergency && c.StandingFor < 6f && q.z < 4f && q.z > -80f && gm.PlayerLateral < -3.9f) gap = Mathf.Min(gap, 0f);
+                }
+                foreach (var k in Object.FindObjectsByType<BallKid>())
+                {
+                    float lat = Vector3.Dot(k.transform.position - p.transform.position, p.transform.right), d = k.zone.S - front;
+                    if (d > 0f && d < 22f && lat > -1.7f && lat < 2.2f) gap = Mathf.Min(gap, d - 3f);
                 }
                 float safe = Mathf.Sqrt(Mathf.Max(0f, 2f * 3.2f * (gap - 0.9f)));
                 throttle = p.CurrentSpeed > safe + 0.3f ? -1f : p.CurrentSpeed < safe - 0.2f ? 1f : 0f;

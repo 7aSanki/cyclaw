@@ -38,54 +38,109 @@ namespace Cyclaw
     {
         public readonly List<SignalSpec> signals = new List<SignalSpec>();
         public readonly List<CrossRoadSpec> crossRoads = new List<CrossRoadSpec>();
-        public float[] stops, crossings, cats, coneZones;
+        public float[] stops, crossings, cats;
+        /// <summary>Events: road works, refuse collection, where a siren starts (odd = fire engine), balls rolling into the road.</summary>
+        public float[] works = new float[0], trash = new float[0], sirens = new float[0], balls = new float[0];
+        /// <summary>Where the rider leaves the road across a pavement (-1 = nowhere).</summary>
+        public float driveway = -1f;
         public int carsSameWay, carsOncoming;
 
         /// <summary>Same streets without hazards, for the world behind the menus.</summary>
         public static StageLayout ForMenu(StageLayout l)
         {
-            l.cats = l.coneZones = l.stops = new float[0];
+            l.cats = l.stops = l.works = l.trash = l.sirens = l.balls = new float[0];
             l.carsSameWay = 0;   // the title camera rides in that lane
             return l;
         }
 
+        private const SignalPlan OnApproach = SignalPlan.TurnsRedOnApproach, Cyc = SignalPlan.Cycle;
+
+        /// <summary>Courses 1-5 (0-4). Stop signs stand only at junctions without a signal.</summary>
         public static StageLayout For(int stage)
         {
             var l = new StageLayout();
-            const SignalPlan red = SignalPlan.TurnsRedOnApproach, cyc = SignalPlan.Cycle;
             if (stage < 3)
             {
-                // Campus -> Kaido x Shin-Koganei junction (150 m) -> Tohachi junction (302-338 m) -> south on Route 248
-                l.signals.Add(new SignalSpec(144f, 148.5f, true, stage == 0 ? red : cyc));
-                l.signals.Add(new SignalSpec(297.5f, 303f, false, stage == 1 ? red : cyc));
-                l.signals.Add(new SignalSpec(594f, 599.7f, false, red));
-                l.signals.Add(new SignalSpec(763.5f, 769.4f, false, cyc));
+                // Campus -> Kaido x Shin-Koganei junction (150 m) -> Tohachi junction (302-338 m) -> along Route 248
+                l.signals.Add(new SignalSpec(144f, 148.5f, true, stage == 0 ? OnApproach : Cyc));
+                l.signals.Add(new SignalSpec(297.5f, 303f, false, stage == 1 ? OnApproach : Cyc));
+                l.signals.Add(new SignalSpec(594f, 599.7f, false, OnApproach));
+                l.signals.Add(new SignalSpec(763.5f, 769.4f, false, Cyc));
                 l.crossRoads.Add(new CrossRoadSpec(322.5f, 317f, 7.4f, 1));
-                l.stops = stage == 0 ? new[] { 50f, 254f } : stage == 1 ? new[] { 50f, 254f, 446f } : new[] { 254f, 446f, 657f };
-                l.crossings = stage == 0 ? new[] { 98f } : stage == 1 ? new[] { 98f, 400f, 540f } : new[] { 98f, 400f, 710f };
-                l.cats = stage == 0 ? new[] { 208f } : stage == 1 ? new[] { 208f, 490f } : new[] { 208f, 520f, 820f };
-                l.coneZones = stage == 0 ? new float[0] : stage == 1 ? new[] { 372f } : new[] { 372f, 560f };
-                l.carsSameWay = stage == 0 ? 0 : 3;
-                l.carsOncoming = stage == 0 ? 0 : 4;
+                l.stops = stage == 0 ? new[] { 36f } : stage == 1 ? new[] { 445f } : new[] { 656f };
+                l.crossings = stage == 0 ? new[] { 98f } : stage == 1 ? new[] { 98f, 540f } : new[] { 98f, 400f, 710f };
+                l.cats = stage == 0 ? new[] { 262f } : stage == 1 ? new[] { 208f, 500f } : new[] { 208f, 820f };
+                l.trash = stage == 0 ? new[] { 212f } : stage == 1 ? new float[0] : new[] { 470f };
+                l.works = stage == 0 ? new float[0] : stage == 1 ? new[] { 385f } : new[] { 540f };
+                l.sirens = stage == 0 ? new float[0] : stage == 1 ? new[] { 170f } : new[] { 160f };
+                l.balls = stage == 1 ? new[] { 250f } : stage == 2 ? new[] { 262f } : new float[0];
+                l.carsSameWay = stage == 0 ? 1 : 3;
+                l.carsOncoming = stage == 0 ? 2 : 4;
             }
-            else
+            else if (stage == 3)
             {
-                // Koganei Kaido all the way north to the station rotary, with its six real signals (OpenStreetMap positions)
-                l.signals.Add(new SignalSpec(144f, 148.5f, true, cyc));
-                l.signals.Add(SignalSpec.Junction(372.6f, 375.7f, 432.0f, 0, red));    // 前原交番前 (Tohachi-doro)
-                l.signals.Add(SignalSpec.Junction(628.7f, 631.8f, 648.0f, 1, cyc));    // 前原町五丁目
-                l.signals.Add(SignalSpec.Junction(915.8f, 918.9f, 948.0f, 2, red));    // 前原小入口
-                l.signals.Add(SignalSpec.Junction(1123.9f, 1127.0f, 1150.8f, 3, cyc)); // 前原坂下
-                l.signals.Add(SignalSpec.Junction(1562.1f, 1565.2f, 1583.6f, 4, red)); // 前原坂上
-                l.signals.Add(SignalSpec.Junction(1696.1f, 1699.2f, 1714.5f, 5, cyc)); // 小金井駅南口
-                l.crossRoads.Add(new CrossRoadSpec(391.5f, 407f, 6.5f, 1));
-                l.stops = new[] { 50f, 268f, 565f, 688f, 753f, 1169f, 1603f, 1659f };
+                Kaido(l, false);
+                l.stops = new[] { 751f, 1265f };
                 l.crossings = new[] { 98f, 480f, 820f, 1030f, 1270f, 1410f };
-                l.cats = new[] { 208f, 608f, 985f, 1325f };
-                l.coneZones = new[] { 525f, 1080f, 1638f };
+                l.cats = new[] { 208f, 608f, 1500f };
+                l.works = new[] { 1070f };
+                l.trash = new[] { 545f, 1345f };
+                l.sirens = new[] { 850f };
+                l.balls = new[] { 700f, 1210f };
                 l.carsSameWay = 4;
                 l.carsOncoming = 5;
             }
+            else
+            {
+                // Campus -> left turn into Tohachi-doro -> jumbo 7-Eleven (signal at the real junction beside the shop)
+                l.signals.Add(new SignalSpec(144f, 148.5f, true, Cyc));
+                l.signals.Add(new SignalSpec(297.5f, 303f, false, OnApproach));
+                Tohachi(l, OnApproach);
+                l.stops = new[] { 36f };
+                l.crossings = new[] { 98f, 356f };
+                l.cats = new[] { 208f };
+                l.balls = new[] { 258f };
+                l.sirens = new[] { 165f };
+                l.works = new[] { 415f };
+                l.carsSameWay = 4;
+                l.carsOncoming = 5;
+            }
+            return l;
+        }
+
+        private static void Kaido(StageLayout l, bool free)
+        {
+            // Koganei Kaido all the way north to the station rotary, with its six real signals (OpenStreetMap positions)
+            SignalPlan red = free ? Cyc : OnApproach;
+            l.signals.Add(new SignalSpec(144f, 148.5f, true, Cyc));
+            l.signals.Add(SignalSpec.Junction(372.6f, 375.7f, 432.0f, 0, red));    // 前原交番前 (Tohachi-doro)
+            l.signals.Add(SignalSpec.Junction(628.7f, 631.8f, 648.0f, 1, Cyc));    // 前原町五丁目
+            l.signals.Add(SignalSpec.Junction(915.8f, 918.9f, 948.0f, 2, red));    // 前原小入口
+            l.signals.Add(SignalSpec.Junction(1123.9f, 1127.0f, 1150.8f, 3, Cyc)); // 前原坂下
+            l.signals.Add(SignalSpec.Junction(1562.1f, 1565.2f, 1583.6f, 4, red)); // 前原坂上
+            l.signals.Add(SignalSpec.Junction(1696.1f, 1699.2f, 1714.5f, 5, Cyc)); // 小金井駅南口
+            l.crossRoads.Add(new CrossRoadSpec(391.5f, 407f, 6.5f, 1));
+        }
+
+        private static void Tohachi(StageLayout l, SignalPlan plan)
+        {
+            l.signals.Add(new SignalSpec(TohachiStop, TohachiStop + 4.4f, true, plan));
+            l.driveway = TohachiDriveway;
+        }
+
+        /// <summary>Course 5 distances on Tohachi-doro: stop line at the junction beside the shop, and the kerb before its car park.</summary>
+        public const float TohachiStop = 451f, TohachiDriveway = 483f;
+
+        /// <summary>The same streets for free roam. Shared pieces belong to course 0 only, so nothing exists twice.</summary>
+        public static StageLayout Free(int course)
+        {
+            var l = For(course == 0 ? 2 : course == 1 ? 3 : 4);
+            for (int i = 0; i < l.signals.Count; i++) { var g = l.signals[i]; g.plan = Cyc; l.signals[i] = g; }
+            float from = course == 0 ? 0f : course == 1 ? 175f : 330f;
+            float[] Cut(float[] a) { var k = new List<float>(); foreach (float v in a) if (v >= from) k.Add(v); return k.ToArray(); }
+            l.signals.RemoveAll(g => g.stopS < from);
+            if (course == 0) { l.stops = new[] { 36f, 445f, 656f }; l.crossings = new[] { 98f, 400f, 710f }; l.sirens = new[] { 420f }; l.trash = new[] { 200f, 490f }; }
+            l.stops = Cut(l.stops); l.crossings = Cut(l.crossings); l.cats = Cut(l.cats); l.works = Cut(l.works); l.trash = Cut(l.trash); l.sirens = Cut(l.sirens); l.balls = Cut(l.balls);
             return l;
         }
     }

@@ -11,7 +11,8 @@ namespace Cyclaw
         Playing,
         Paused,
         StageClear,
-        Busted
+        Busted,
+        Shop
     }
 
     public enum ViolationType
@@ -25,7 +26,8 @@ namespace Cyclaw
         PhoneDistraction,
         BellAbuse,
         Collision,
-        Zigzag
+        Zigzag,
+        EmergencyBlock
     }
 
     public enum CardTier
@@ -55,6 +57,8 @@ namespace Cyclaw
         public string subtitleJp;
         public string destinationJp;
         public string targetLandmarkName;
+        /// <summary>0 = Shin-Koganei Kaido, 1 = Koganei Kaido, 2 = Tohachi-doro.</summary>
+        public int route;
         public float approxDistanceMeters;
         public float timeLimitSeconds;
         public bool isNightMode;
@@ -208,6 +212,17 @@ namespace Cyclaw
                 lawArticle = "道路交通法 第70条",
                 tsukkomiJp = "F1のタイヤ温めじゃないんだから真っ直ぐ走って！"
             }
+            ,
+            [ViolationType.EmergencyBlock] = new ViolationDef
+            {
+                type = ViolationType.EmergencyBlock,
+                titleJp = "緊急車妨害",
+                points = 1,
+                tier = CardTier.BlueTicket,
+                fineYen = 0, // amount for bicycles not confirmed in an official list
+                lawArticle = "道路交通法 第40条（緊急自動車の優先）",
+                tsukkomiJp = "サイレンが聞こえたら 左に寄って止まる！ 命がかかってるよ！"
+            }
         };
 
         public static readonly StageDef[] Stages = new[]
@@ -273,6 +288,7 @@ namespace Cyclaw
                 subtitleJp = "東京工学院 → 武蔵小金井駅 南口ロータリー",
                 destinationJp = "武蔵小金井駅 南口",
                 targetLandmarkName = "Station_SouthRotary",
+                route = 1,
                 approxDistanceMeters = 1800f,
                 timeLimitSeconds = 540f,
                 isNightMode = false,
@@ -281,9 +297,35 @@ namespace Cyclaw
                 hasPhoneTemptation = true,
                 hasGagHazards = true,
                 baseRewardSP = 500,
-                unlockBannerJp = "全ステージ制覇！小金井・模範サイクルマスター！",
-                descriptionJp = "小金井街道を北上し駅ロータリーを目指す総仕上げ！パトカー巡回の中、違反ゼロを目指せ！"
+                unlockBannerJp = "次ステージ解放：夜の東八道路で おつかい！",
+                descriptionJp = "小金井街道を北上し駅ロータリーを目指す！パトカー巡回の中、違反ゼロを目指せ！"
+            },
+            new StageDef
+            {
+                index = 4,
+                nameJp = "STAGE 5：夜のおつかい・東八道路",
+                subtitleJp = "東京工学院 → セブン-イレブン 小金井東八貫井南店（夜）",
+                destinationJp = "セブン-イレブン東八店",
+                targetLandmarkName = "",
+                route = 2,
+                approxDistanceMeters = 510f,
+                timeLimitSeconds = 300f,
+                isNightMode = true,
+                hasComplexIntersections = true,
+                hasPolicePatrol = true,
+                hasPhoneTemptation = true,
+                hasGagHazards = true,
+                baseRewardSP = 450,
+                unlockBannerJp = "全ステージ制覇！ 小金井・模範サイクルマスター！",
+                descriptionJp = "車の多い東八道路へ左折！ 救急車・清掃車・工事をさばき、お店に入る前は歩道の手前で一時停止！"
             }
+        };
+
+        /// <summary>No timer, no arrest: the whole town with living rules. Night can be switched with N.</summary>
+        public static readonly StageDef FreeRoam = new StageDef
+        {
+            index = 5, nameJp = "フリーライド", subtitleJp = "小金井じゅうを自由に走ろう", destinationJp = "小金井", targetLandmarkName = "", approxDistanceMeters = 0f,
+            timeLimitSeconds = float.MaxValue, hasComplexIntersections = true, hasPolicePatrol = true, hasGagHazards = true, unlockBannerJp = "", descriptionJp = ""
         };
 
         public static readonly CharacterDef[] Characters = new[]
@@ -428,6 +470,15 @@ namespace Cyclaw
         public static void Set(WardrobeSlot s, int i) { PlayerPrefs.SetInt(Key(s), i); PlayerPrefs.Save(); }
         public static Color Colour(WardrobeSlot s) => CyclawPalette.Hex(Slots[(int)s].colours[Get(s)]);
 
+        /// <summary>Paint of the bike being ridden: the first bike uses the wardrobe colour, shop bikes keep their own until repainted (-1).</summary>
+        public static int BikePaint(int bike) => bike == 0 ? Get(WardrobeSlot.Bike) : PlayerPrefs.GetInt("Cyclaw_BikePaint_" + bike, -1);
+        public static void SetBikePaint(int bike, int i)
+        {
+            if (bike == 0) { Set(WardrobeSlot.Bike, i); return; }
+            PlayerPrefs.SetInt("Cyclaw_BikePaint_" + bike, BikePaint(bike) == i ? -1 : i);
+            PlayerPrefs.Save();
+        }
+
         public static void Shuffle()
         {
             foreach (var s in Slots) PlayerPrefs.SetInt(Key(s.slot), UnityEngine.Random.Range(0, 8));
@@ -444,6 +495,50 @@ namespace Cyclaw
             l.socks = Girl ? Color.Lerp(l.bottom, CyclawPalette.Hex("#23272F"), 0.45f) : CyclawPalette.Hex("#F4F2EC");
             l.bag = l.trim; l.bagTrim = CyclawPalette.Hex("#3A3F4B");
             return l;
+        }
+    }
+
+    /// <summary>A bicycle from the Asahi shop. Multipliers are relative to the first bike.</summary>
+    public class BikeDef
+    {
+        public string id, nameJp, kindJp, descJp, paintHex;
+        public int price;
+        public float speed = 1f, accel = 1f, brake = 1f, turn = 1f, wheelbase = 1.12f;
+    }
+
+    public static class CyclawBikes
+    {
+        public static readonly BikeDef[] All =
+        {
+            new BikeDef { id = "", nameJp = "いつもの自転車", kindJp = "通学車", descJp = "学校に通う、なじみの一台。カゴつきで安定している。", paintHex = "#2F7BE0" },
+            new BikeDef { id = "01_Mamachari_Deluxe", nameJp = "ママチャリ デラックス", kindJp = "シティ", price = 250, descJp = "籐カゴと両立スタンド。止まる・曲がるが やさしい。", paintHex = "#3FB08B", speed = 0.97f, accel = 1.02f, brake = 1.10f, turn = 1.08f },
+            new BikeDef { id = "07_Beach_Cruiser", nameJp = "ビーチクルーザー", kindJp = "クルーザー", price = 380, descJp = "太いタイヤと大きなハンドル。のんびり走るのが似合う。", paintHex = "#0EA5E9", speed = 0.98f, accel = 0.97f, brake = 1.06f, turn = 1.10f, wheelbase = 1.22f },
+            new BikeDef { id = "04_BMX_Street", nameJp = "ストリートBMX", kindJp = "BMX", price = 420, descJp = "小さな車輪で小回り抜群。出だしも速い。", paintHex = "#1D4ED8", speed = 0.96f, accel = 1.18f, brake = 1.06f, turn = 1.24f, wheelbase = 0.90f },
+            new BikeDef { id = "08_Tokyo_Urban", nameJp = "トーキョー アーバン", kindJp = "街乗り", price = 560, descJp = "細身のクロモリに前キャリア。街で軽やか。", paintHex = "#7C1D36", speed = 1.04f, accel = 1.08f, brake = 1.05f, turn = 1.10f },
+            new BikeDef { id = "05_Student_Crossbike", nameJp = "通学クロスバイク", kindJp = "クロス", price = 680, descJp = "ディスクブレーキと泥よけ。雨の日も通学まかせろ。", paintHex = "#1E3A5F", speed = 1.07f, accel = 1.07f, brake = 1.16f, turn = 1.05f, wheelbase = 1.17f },
+            new BikeDef { id = "09_Vintage_Tourer", nameJp = "ビンテージ ツアラー", kindJp = "旅", price = 780, descJp = "革バッグを積んで遠くまで。スピードが落ちにくい。", paintHex = "#114B29", speed = 1.08f, accel = 1.02f, brake = 1.08f, turn = 1.04f },
+            new BikeDef { id = "03_Mountain_Trail", nameJp = "マウンテン トレイル", kindJp = "MTB", price = 920, descJp = "前後サスペンション。段差に強く、ブレーキは最強。", paintHex = "#365314", speed = 1.03f, accel = 1.07f, brake = 1.22f, turn = 1.12f, wheelbase = 1.20f },
+            new BikeDef { id = "06_Electric_Mamachari", nameJp = "電動アシスト ママチャリ", kindJp = "電動アシスト", price = 1100, descJp = "坂道も発進もラクラク。アシストは法律で時速24kmまで。", paintHex = "#C7A57E", speed = 1.00f, accel = 1.32f, brake = 1.10f, turn = 1.04f, wheelbase = 1.18f },
+            new BikeDef { id = "02_Road_Racer", nameJp = "エアロ ロードレーサー", kindJp = "ロード", price = 1500, descJp = "いちばん速い。だからこそ、早めのブレーキを。", paintHex = "#C81E1E", speed = 1.15f, accel = 1.14f, brake = 1.10f, turn = 1.00f },
+            new BikeDef { id = "10_Fat_Scrambler", nameJp = "ファット スクランブラー", kindJp = "スクランブラー", price = 1700, descJp = "極太タイヤとベンチシート。存在感なら誰にも負けない。", paintHex = "#23252A", speed = 1.06f, accel = 1.16f, brake = 1.18f, turn = 1.06f, wheelbase = 1.19f },
+        };
+
+        public static int Selected
+        {
+            get { int i = Mathf.Clamp(PlayerPrefs.GetInt("Cyclaw_Bike", 0), 0, All.Length - 1); return Owned(i) ? i : 0; }
+            set { PlayerPrefs.SetInt("Cyclaw_Bike", value); PlayerPrefs.Save(); }
+        }
+        public static BikeDef Current => All[Selected];
+        public static bool Owned(int i) => i == 0 || PlayerPrefs.GetInt("Cyclaw_BikeOwned_" + i, 0) == 1;
+        public static int OwnedCount { get { int n = 0; for (int i = 0; i < All.Length; i++) if (Owned(i)) n++; return n; } }
+
+        public static bool Buy(int i)
+        {
+            if (Owned(i) || CyclawSave.SafePoints < All[i].price) return false;
+            CyclawSave.SafePoints -= All[i].price;
+            PlayerPrefs.SetInt("Cyclaw_BikeOwned_" + i, 1);
+            Selected = i;
+            return true;
         }
     }
 
@@ -466,7 +561,8 @@ namespace Cyclaw
 
         public static int HighestUnlockedStage
         {
-            get => PlayerPrefs.GetInt(KeyUnlockedStage, 0);
+            // Saves from before course 5 existed: whoever has reached the station may ride it
+            get => Mathf.Max(PlayerPrefs.GetInt(KeyUnlockedStage, 0), GetRank(3) != "" ? 4 : 0);
             set { PlayerPrefs.SetInt(KeyUnlockedStage, Mathf.Clamp(value, 0, CyclawDatabase.Stages.Length - 1)); PlayerPrefs.Save(); }
         }
 

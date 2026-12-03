@@ -41,7 +41,7 @@ namespace Cyclaw
         {
             if (_marks != null) Destroy(_marks.gameObject);
             _chevrons.Clear();
-            if (mapAnchor == null || mapAnchor.ActiveRouteLength < 10f) return;
+            if (mapAnchor == null || mapAnchor.ActiveRouteLength < 10f || CyclawGameManager.Instance.FreeRide) return;
             _marks = new GameObject("RouteMarks").transform;
             _marks.SetParent(transform, false);
 
@@ -71,6 +71,8 @@ namespace Cyclaw
             if (_marks != null && gm != null) _marks.gameObject.SetActive(gm.State == GameState.Playing || gm.State == GameState.Paused || gm.State == GameState.Busted);
             if (!live) { _arrow.gameObject.SetActive(false); return; }
 
+            gm.BindMain();
+            if (gm.FreeRide) { FreeArrow(gm); return; }
             float s = gm.PlayerS, rem = gm.DistanceToGoal;
             foreach (var (cs, t) in _chevrons)
             {
@@ -102,6 +104,26 @@ namespace Cyclaw
             _arrow.localScale = Vector3.one * (0.85f * Mathf.SmoothStep(0f, 1f, _arrowShow));
             if (to.sqrMagnitude > 0.1f) _arrow.rotation = Quaternion.Slerp(_arrow.rotation, Quaternion.LookRotation(to), 1f - Mathf.Exp(-9f * Time.deltaTime));
             Color c = lost ? CyclawPalette.DangerRed : CyclawPalette.CautionYellow;
+            _arrowMat.SetColor("_BaseColor", c);
+            _arrowMat.SetColor("_EmissionColor", c * 0.6f);
+        }
+
+        // Free roam: a calm blue arrow toward the chosen place, following the streets of the course network
+        private void FreeArrow(CyclawGameManager gm)
+        {
+            TurnAngle = 0f;
+            Vector3 to = gm.GuideTarget() - player.transform.position;
+            to.y = 0f;
+            bool show = !player.IsCrashed && gm.HasGuide && gm.GuideDistance > 14f;
+            _arrowShow = Mathf.MoveTowards(_arrowShow, show ? 1f : 0f, Time.deltaTime * 4f);
+            _arrow.gameObject.SetActive(_arrowShow > 0.01f);
+            float a = Vector3.SignedAngle(player.transform.forward, to, Vector3.up);
+            CurrentTurnHintJp = !gm.HasGuide ? "じゆうに" : gm.GuideDistance < 25f ? "もうすぐ" : Mathf.Abs(a) > 130f ? "↓ うしろ" : a < -35f ? "← 左" : a > 35f ? "右 →" : "↑ まっすぐ";
+            if (_arrowShow <= 0.01f) return;
+            _arrow.position = player.transform.position + Vector3.up * (2.25f + Mathf.Sin(Time.time * 4.5f) * 0.05f) + player.transform.forward * 0.5f;
+            _arrow.localScale = Vector3.one * (0.62f * Mathf.SmoothStep(0f, 1f, _arrowShow));
+            if (to.sqrMagnitude > 0.1f) _arrow.rotation = Quaternion.Slerp(_arrow.rotation, Quaternion.LookRotation(to), 1f - Mathf.Exp(-6f * Time.deltaTime));
+            Color c = CyclawPalette.Hex("#3BA3FF");
             _arrowMat.SetColor("_BaseColor", c);
             _arrowMat.SetColor("_EmissionColor", c * 0.6f);
         }

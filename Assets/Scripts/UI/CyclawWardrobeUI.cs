@@ -8,8 +8,8 @@ namespace Cyclaw
     public partial class CyclawUIController
     {
         private GameObject _lookTab, _typeTab;
-        private Image _tabLook, _tabType, _btnBoy, _btnGirl;
-        private Text _tabLookTxt, _tabTypeTxt, _boyTxt, _girlTxt;
+        private Image _tabLook, _tabBike, _tabType, _btnBoy, _btnGirl;
+        private Text _tabLookTxt, _tabBikeTxt, _tabTypeTxt, _boyTxt, _girlTxt;
         private readonly List<(WardrobeSlot slot, GameObject[] rings)> _swatches = new List<(WardrobeSlot, GameObject[])>();
 
         private (Image, Text) Segment(Transform parent, string label, Vector2 pos, Vector2 size, int font, UnityEngine.Events.UnityAction click)
@@ -24,8 +24,9 @@ namespace Cyclaw
 
         private void BuildWardrobeTabs(Transform card)
         {
-            (_tabLook, _tabLookTxt) = Segment(card, "みため", new Vector2(18, -16), new Vector2(246, 54), 23, () => ShowGarageTab(true));
-            (_tabType, _tabTypeTxt) = Segment(card, "ライダータイプ", new Vector2(276, -16), new Vector2(246, 54), 23, () => ShowGarageTab(false));
+            (_tabLook, _tabLookTxt) = Segment(card, "みため", new Vector2(18, -16), new Vector2(160, 54), 22, () => ShowGarageTab(0));
+            (_tabBike, _tabBikeTxt) = Segment(card, "自転車", new Vector2(190, -16), new Vector2(160, 54), 22, () => ShowGarageTab(1));
+            (_tabType, _tabTypeTxt) = Segment(card, "タイプ", new Vector2(362, -16), new Vector2(160, 54), 22, () => ShowGarageTab(2));
         }
 
         private void BuildWardrobe(Transform card)
@@ -55,20 +56,24 @@ namespace Cyclaw
                     var b = hit.AddComponent<Button>();
                     b.targetGraphic = dot.GetComponent<Image>();
                     hit.AddComponent<CyclawUIButtonJuice>();
-                    b.onClick.AddListener(() => { CyclawWardrobe.Set(slot, pick); ApplyWardrobe(); });
+                    b.onClick.AddListener(() => { if (slot == WardrobeSlot.Bike) CyclawWardrobe.SetBikePaint(CyclawBikes.Selected, pick); else CyclawWardrobe.Set(slot, pick); ApplyWardrobe(); });
                 }
                 _swatches.Add((slot, rings));
             }
             MakeTactileButton("Shuffle", t, "おまかせコーデ", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 22), new Vector2(300, 60), GoldPop, CyclawPalette.Hex("#C78400"), InkTitle, 22, () => { CyclawWardrobe.Shuffle(); ApplyWardrobe(); });
-            ShowGarageTab(true);
+            BuildBikeTab(card);
+            ShowGarageTab(0);
         }
 
-        private void ShowGarageTab(bool look)
+        private void ShowGarageTab(int tab)
         {
-            _lookTab.SetActive(look);
-            _typeTab.SetActive(!look);
-            _tabLook.color = look ? RoadBlue : CardSoft; _tabLookTxt.color = look ? CardWhite : InkBody;
-            _tabType.color = look ? CardSoft : RoadBlue; _tabTypeTxt.color = look ? InkBody : CardWhite;
+            var all = new[] { (_lookTab, _tabLook, _tabLookTxt), (_bikeTab, _tabBike, _tabBikeTxt), (_typeTab, _tabType, _tabTypeTxt) };
+            for (int i = 0; i < 3; i++)
+            {
+                all[i].Item1.SetActive(i == tab);
+                all[i].Item2.color = i == tab ? RoadBlue : CardSoft;
+                all[i].Item3.color = i == tab ? CardWhite : InkBody;
+            }
         }
 
         private void PickBody(bool girl)
@@ -92,7 +97,8 @@ namespace Cyclaw
             _btnBoy.color = g ? CardSoft : CyclawPalette.Hex("#2F7BE0"); _boyTxt.color = g ? InkBody : CardWhite;
             _btnGirl.color = g ? CyclawPalette.Hex("#F0577D") : CardSoft; _girlTxt.color = g ? CardWhite : InkBody;
             foreach (var (slot, rings) in _swatches)
-                for (int i = 0; i < rings.Length; i++) rings[i].SetActive(i == CyclawWardrobe.Get(slot));
+                for (int i = 0; i < rings.Length; i++) rings[i].SetActive(i == (slot == WardrobeSlot.Bike ? CyclawWardrobe.BikePaint(CyclawBikes.Selected) : CyclawWardrobe.Get(slot)));
+            RefreshBikeTab();
         }
     }
 }

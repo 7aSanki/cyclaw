@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Cyclaw
 {
     /// <summary>
-    /// Chase camera that stays out of walls, banks a little with the bike, peeks with the E-key look,
+    /// Chase camera that stays out of walls, always level, looks around with the E-key look,
     /// follows the ragdoll after a fall, and frames the rider for the title, garage and result screens.
     /// </summary>
     public class CyclawCameraRig : MonoBehaviour
@@ -14,13 +14,13 @@ namespace Cyclaw
         private const float Distance = 4.5f, Height = 2.25f, BaseFov = 58f, FastFov = 69f;
 
         private GameState _mode = GameState.Title;
-        private float _yaw, _roll, _shake, _shakeAmp, _shakeDur = 0.3f, _orbit, _dist = Distance;
+        private float _yaw, _shake, _shakeAmp, _shakeDur = 0.3f, _orbit, _dist = Distance;
         private Vector3 _focus;
         private Light _fill;
 
         public void SetMode(GameState s)
         {
-            bool fromMenu = _mode == GameState.Title || _mode == GameState.Garage;
+            bool fromMenu = _mode == GameState.Title || _mode == GameState.Garage || _mode == GameState.Shop;
             _mode = s;
             if (_fill == null)
             {
@@ -30,7 +30,7 @@ namespace Cyclaw
                 _fill.transform.localPosition = new Vector3(-0.9f, 0.7f, 0.6f);
                 _fill.type = LightType.Point; _fill.range = 7f; _fill.intensity = 5.5f; _fill.color = CyclawPalette.Hex("#FFE9D2"); _fill.shadows = LightShadows.None;
             }
-            _fill.enabled = s == GameState.Title || s == GameState.Garage || s == GameState.StageClear;
+            _fill.enabled = s == GameState.Title || s == GameState.Garage || s == GameState.Shop || s == GameState.StageClear;
             if (s == GameState.Playing && fromMenu) SnapBehind();
         }
 
@@ -40,7 +40,6 @@ namespace Cyclaw
             _yaw = target.transform.eulerAngles.y;
             _focus = target.transform.position;
             _dist = Distance;
-            _roll = 0f;
         }
 
         public void TriggerShake(float duration = 0.3f, float amplitude = 0.2f)
@@ -58,6 +57,7 @@ namespace Cyclaw
             {
                 case GameState.Title: Showcase(new Vector3(0.95f, 0.05f, 0f), 4.4f, 206f, 16f, 44f, dt); break;
                 case GameState.Garage: Showcase(new Vector3(0.12f, 0f, 0f), 3.5f, 208f, 24f, 40f, dt); break;
+                case GameState.Shop: Showcase(new Vector3(0.15f, 0f, 0f), 4.0f, 232f, 20f, 40f, dt); break;
                 case GameState.StageClear: Showcase(new Vector3(1.75f, 0.1f, 0f), 4.6f, 205f, 14f, 46f, dt); break;
                 case GameState.Paused: break;
                 default: Chase(Mathf.Max(Time.deltaTime, 0.0001f)); break;
@@ -103,8 +103,7 @@ namespace Cyclaw
             Vector3 pos = pivot + offset.normalized * _dist;
 
             Vector3 look = fallen ? _focus + Vector3.up * 0.5f : _focus + Vector3.up * 1.30f + rot * Vector3.forward * 4.5f;
-            _roll = Mathf.Lerp(_roll, fallen ? 0f : target.LeanDeg * 0.14f, 1f - Mathf.Exp(-6f * dt));
-            Quaternion q = Quaternion.LookRotation(look - pos, Vector3.up) * Quaternion.Euler(0, 0, _roll);
+            Quaternion q = Quaternion.LookRotation(look - pos, Vector3.up);
 
             if (_shake > 0f)
             {

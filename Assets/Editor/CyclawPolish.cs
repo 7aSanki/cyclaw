@@ -15,7 +15,7 @@ namespace Cyclaw.EditorTools
     /// merged meshes are re-generated (trees, poles, guardrails moved off the bike lane), colliders are added,
     /// the roadside is dressed, and the bicycle is split into a working rig.
     /// </summary>
-    public static class CyclawPolish
+    public static partial class CyclawPolish
     {
         private const string Gen = "Assets/Art/Map/Generated";
         private const string RootName = "KoganeiPolish";
@@ -50,9 +50,15 @@ namespace Cyclaw.EditorTools
             MapColliders();
             Physics.SyncTransforms();
             ReadRoutes();
+            CutOldBuildings();
+            TownGround();
             Furniture();
             Physics.SyncTransforms();
             Roadside();
+            Physics.SyncTransforms();
+            Tohachi();
+            ShopSite();
+            TownBake();
             BikeRig();
             Debug.Log("[CyclawPolish] Done.");
             return true;
@@ -76,6 +82,7 @@ namespace Cyclaw.EditorTools
             layers.GetArrayElementAtIndex(CyclawLayers.Actor).stringValue = "Actor";
             layers.GetArrayElementAtIndex(CyclawLayers.Ragdoll).stringValue = "Ragdoll";
             layers.GetArrayElementAtIndex(CyclawLayers.Prop).stringValue = "Prop";
+            layers.GetArrayElementAtIndex(CyclawLayers.Car).stringValue = "Car";
             tags.ApplyModifiedPropertiesWithoutUndo();
 
             // Shaders that are only created from code must survive a player build
@@ -499,7 +506,9 @@ namespace Cyclaw.EditorTools
         // ------------------------------------------------------------ railings
         private static IEnumerable<StageLayout> LayoutsAt(int route, float s)
         {
-            for (int st = 0; st < 4; st++) if ((st < 3) == (route == 0) || s < 172f) yield return StageLayout.For(st);
+            // Courses 1-3 follow route 0, course 4 route 1; course 5 shares route 0 as far as the Tohachi junction
+            for (int st = 0; st < 5; st++) if ((st == 3) == (route == 1) && (st < 4 || s < 300f) || s < 172f) yield return StageLayout.For(st);
+            yield return StageLayout.Free(route);
         }
 
         /// <summary>Inside the lanes of a street that crosses the course (plus a margin): nothing may stand there.</summary>
@@ -527,7 +536,8 @@ namespace Cyclaw.EditorTools
                 foreach (var g in l.signals) if (s > g.crossS - 4.5f && s < g.crossS + 4.5f) return true;
                 foreach (float x in l.crossings) if (Mathf.Abs(s - x) < 3.6f) return true;
                 foreach (float x in l.stops) if (s > x - 1.5f && s < x + 10f) return true;
-                foreach (float x in l.cats) if (Mathf.Abs(s - x) < 2.1f) return true;
+                foreach (float x in l.cats.Concat(l.balls)) if (Mathf.Abs(s - x) < 2.1f) return true;
+                foreach (float x in l.trash) if (s > x - 6.5f && s < x - 1.5f) return true;
             }
             return false;
         }

@@ -134,6 +134,18 @@ namespace Cyclaw
         }
 
         public void AttachEngine(AudioSource a) { a.clip = _engineClip; a.volume = 0f; a.time = Random.value * 0.4f; a.Play(); }
+        private AudioClip _ambulanceClip, _fireClip;
+        public void AttachSiren(AudioSource a, bool fire)
+        {
+            float ph = 0f;
+            // Ambulance: the two-tone "pii-poo" (960 / 770 Hz). Fire engine: slow rising wail.
+            if (_ambulanceClip == null) _ambulanceClip = Synth("SFX_Ambulance", 2.6f, t => { ph += (Mathf.Repeat(t, 1.3f) < 0.65f ? 960f : 770f) / SampleRate; return Sin(ph) * 0.34f + Sin(ph * 2f) * 0.07f; });
+            ph = 0f;
+            if (_fireClip == null) _fireClip = Synth("SFX_FireEngine", 4f, t => { ph += (420f + 430f * Mathf.Sin(Mathf.PI * t / 4f)) / SampleRate; return Sin(ph) * 0.30f + Sin(ph * 2f) * 0.10f + Sin(ph * 3f) * 0.05f; });
+            a.clip = fire ? _fireClip : _ambulanceClip;
+            a.volume = 0f;
+            a.Play();
+        }
         public void PlayClick() => PlayOneShot(_clickClip, 0.5f, 1f);
         public void PlayThud(float k) => PlayOneShot(_thudClip, Mathf.Clamp(0.25f + k * 0.5f, 0.2f, 0.9f), 1f);
         public void PlayCrash() => PlayOneShot(_crashClip, 0.9f, 1f);

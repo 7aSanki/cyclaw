@@ -8,10 +8,10 @@ namespace Cyclaw
     {
         private enum St { Sit, Run, Stare, Freeze, Gone }
         private St _st;
-        private float _lat, _homeL, _homeR, _speed, _t;
+        private float _lat, _homeL, _homeR, _speed, _t, _stuck;
         private bool _resolved, _stared;
         private Transform _cat, _tail;
-        private readonly Transform[] _legs = new Transform[4];
+        private Transform[] _legs;
         public Vector3 Velocity => _st == St.Run ? transform.right * _speed : Vector3.zero;
 
         public void Setup(CyclawGameManager gm, float s)
@@ -21,15 +21,26 @@ namespace Cyclaw
             // Sits on the pavement in a gap of the railing and ends up in the matching gap across the road
             _homeL = -(Map.SidewalkEdge(s, -1f) + 0.7f); _homeR = Map.SidewalkEdge(s, 1f) + 0.8f;
             _lat = _homeL;
-            Material fur = CyclawPalette.GetLitMaterial("CatOrange", CyclawPalette.Hex("#F0943A"), 0.2f);
+            _cat = BuildCat(transform, "#F0943A", out _legs, out _tail);
+            var c = gameObject.AddComponent<SphereCollider>();
+            c.center = new Vector3(0, 0.45f, 0); c.radius = 0.32f;
+            gameObject.AddComponent<Rigidbody>().isKinematic = true;
+            Player.OnBellRung += HandleBell;
+            Place(0f);
+        }
+
+        public static Transform BuildCat(Transform parent, string furHex, out Transform[] legs, out Transform tail)
+        {
+            Material fur = CyclawPalette.GetLitMaterial("CatFur_" + furHex, CyclawPalette.Hex(furHex), 0.2f);
             Material cream = CyclawPalette.GetLitMaterial("CatCream", CyclawPalette.Hex("#FFF1DC"), 0.2f);
             Material ink = CyclawPalette.GetLitMaterial("CatInk", CyclawPalette.Hex("#1B1F2A"), 0.8f);
-            _cat = new GameObject("Cat").transform;
-            _cat.SetParent(transform, false);
-            _cat.localScale = Vector3.one * 1.25f;
-            ChunkyCharacter.Part("Body", PrimitiveType.Capsule, _cat, new Vector3(0, 0.25f, 0), new Vector3(0.23f, 0.27f, 0.23f), fur, Quaternion.Euler(90, 0, 0));
-            ChunkyCharacter.Part("Belly", PrimitiveType.Capsule, _cat, new Vector3(0, 0.22f, 0.02f), new Vector3(0.19f, 0.23f, 0.21f), cream, Quaternion.Euler(90, 0, 0));
-            Transform head = ChunkyCharacter.Part("Head", PrimitiveType.Sphere, _cat, new Vector3(0, 0.41f, 0.27f), new Vector3(0.30f, 0.27f, 0.27f), fur);
+            var cat = new GameObject("Cat").transform;
+            legs = new Transform[4];
+            cat.SetParent(parent, false);
+            cat.localScale = Vector3.one * 1.25f;
+            ChunkyCharacter.Part("Body", PrimitiveType.Capsule, cat, new Vector3(0, 0.25f, 0), new Vector3(0.23f, 0.27f, 0.23f), fur, Quaternion.Euler(90, 0, 0));
+            ChunkyCharacter.Part("Belly", PrimitiveType.Capsule, cat, new Vector3(0, 0.22f, 0.02f), new Vector3(0.19f, 0.23f, 0.21f), cream, Quaternion.Euler(90, 0, 0));
+            Transform head = ChunkyCharacter.Part("Head", PrimitiveType.Sphere, cat, new Vector3(0, 0.41f, 0.27f), new Vector3(0.30f, 0.27f, 0.27f), fur);
             foreach (float x in new[] { -1f, 1f })
             {
                 CyclawMesh.Box("Ear", head, new Vector3(x * 0.30f, 0.50f, -0.02f), new Vector3(0.30f, 0.36f, 0.12f), 0.05f, fur, 0.12f, 0.6f, Quaternion.Euler(0, 0, -x * 14f));
@@ -39,28 +50,23 @@ namespace Cyclaw
             ChunkyCharacter.Part("Nose", PrimitiveType.Sphere, head, new Vector3(0, -0.05f, 0.54f), new Vector3(0.09f, 0.07f, 0.06f), CyclawPalette.GetLitMaterial("CatNose", CyclawPalette.Hex("#E77B8B"), 0.5f));
             for (int i = 0; i < 4; i++)
             {
-                _legs[i] = new GameObject("Leg").transform;
-                _legs[i].SetParent(_cat, false);
-                _legs[i].localPosition = new Vector3(i % 2 == 0 ? -0.075f : 0.075f, 0.2f, i < 2 ? 0.16f : -0.16f);
-                ChunkyCharacter.Part("L", PrimitiveType.Capsule, _legs[i], new Vector3(0, -0.1f, 0), new Vector3(0.075f, 0.1f, 0.075f), i < 2 ? cream : fur);
+                legs[i] = new GameObject("Leg").transform;
+                legs[i].SetParent(cat, false);
+                legs[i].localPosition = new Vector3(i % 2 == 0 ? -0.075f : 0.075f, 0.2f, i < 2 ? 0.16f : -0.16f);
+                ChunkyCharacter.Part("L", PrimitiveType.Capsule, legs[i], new Vector3(0, -0.1f, 0), new Vector3(0.075f, 0.1f, 0.075f), i < 2 ? cream : fur);
             }
-            _tail = new GameObject("Tail").transform;
-            _tail.SetParent(_cat, false);
-            _tail.localPosition = new Vector3(0, 0.32f, -0.25f);
-            ChunkyCharacter.Part("T", PrimitiveType.Capsule, _tail, new Vector3(0, 0.17f, 0), new Vector3(0.065f, 0.19f, 0.065f), fur);
-
-            var c = gameObject.AddComponent<SphereCollider>();
-            c.center = new Vector3(0, 0.45f, 0); c.radius = 0.32f;
-            gameObject.AddComponent<Rigidbody>().isKinematic = true;
-            Player.OnBellRung += HandleBell;
-            Place(0f);
+            tail = new GameObject("Tail").transform;
+            tail.SetParent(cat, false);
+            tail.localPosition = new Vector3(0, 0.32f, -0.25f);
+            ChunkyCharacter.Part("T", PrimitiveType.Capsule, tail, new Vector3(0, 0.17f, 0), new Vector3(0.065f, 0.19f, 0.065f), fur);
+            return cat;
         }
 
         private void OnDestroy() { if (Player != null) Player.OnBellRung -= HandleBell; }
 
         private void HandleBell()
         {
-            if (_resolved || (_st != St.Run && _st != St.Stare) || Mathf.Abs(Gm.PlayerS - S) > 30f) return;
+            if (!Live() || _resolved || (_st != St.Run && _st != St.Stare) || Mathf.Abs(Gm.PlayerS - S) > 30f) return;
             _resolved = true;
             // Before our line it freezes; already past it, it speeds up
             if (_lat < Gm.PlayerLateral - 0.9f) { _st = St.Freeze; _t = 0f; } else { _st = St.Run; _speed = 7f; }
@@ -78,10 +84,11 @@ namespace Cyclaw
 
         private void Update()
         {
-            if (Gm == null || Gm.State != GameState.Playing) return;
+            if (!Live() || Gm.State != GameState.Playing) return;
             float dt = Time.deltaTime;
             _t += dt;
-            float dist = S - Gm.PlayerS;
+            float dist = (S - Gm.PlayerS) * D;
+            if (_st == St.Gone && FarAway) { _st = St.Sit; _lat = _homeL; _resolved = _stared = false; }
 
             if (_st == St.Sit && dist < Player.CurrentSpeed * 1.9f + 3.5f && dist > 4f && OnCourse)
             {
@@ -92,7 +99,11 @@ namespace Cyclaw
             if (_st == St.Stare && _t > 1.25f) { _st = St.Run; _speed = 4f; _t = 0f; }
             if (_st == St.Run || _st == St.Stare)
             {
-                if (_st == St.Run) _lat += _speed * dt;
+                // Cars brake for the cat (TrafficCar), and the cat never runs into one that is already there
+                bool carInWay = _st == St.Run && Physics.CheckSphere(transform.position + Vector3.up * 0.6f + transform.right * 1.0f, 0.55f, CyclawLayers.CarMask);
+                if (_st == St.Run && !carInWay) _lat += _speed * dt;
+                _stuck = carInWay ? _stuck + dt : 0f;
+                if (_stuck > 1.2f) { _lat = Mathf.MoveTowards(_lat, _homeL, 4f * dt); if (_lat <= _homeL + 0.05f) { _st = St.Gone; _resolved = true; } else _stuck = 1.21f; }
                 if (!_stared && !_resolved && _lat > Gm.PlayerLateral - 0.1f) { _stared = true; _st = St.Stare; _t = 0f; }
                 if (!_resolved && dist > 0f && dist < 25f) Gm.RegisterAheadAlert("猫が飛び出した！  [S] ブレーキ or [Space] ベル！", AlertTone.Danger, 0.5f);
                 if (_lat > _homeR) { _lat = _homeR; _st = St.Gone; }
@@ -115,31 +126,9 @@ namespace Cyclaw
         }
     }
 
-    /// <summary>Road works: a tapered row of physics cones that pushes riders out of the gutter for a moment.</summary>
-    public class ConeZone : RouteZone
+    /// <summary>Physics traffic cones.</summary>
+    public static class Cones
     {
-        private bool _warned;
-        public void Setup(CyclawGameManager gm, float s)
-        {
-            Init(gm, s);
-            for (int i = 0; i < 6; i++)
-            {
-                float d = s + i * 2.0f;
-                float lat = Mathf.Lerp(-5.3f, -3.9f, Mathf.Min(i, 3) / 3f);
-                SpawnCone(transform, Map.SampleRouteByDistance(d, lat, out _));
-            }
-            Vector3 bar = Map.SampleRouteByDistance(s + 12.5f, -4.8f, out Vector3 f);
-            var b = new GameObject("Barrier").transform;
-            b.SetParent(transform, true);
-            b.SetPositionAndRotation(bar, Quaternion.LookRotation(f));
-            Material y = CyclawPalette.GetLitMaterial("BarrierYellow", CyclawPalette.Hex("#FFC629"), 0.35f), k = CyclawPalette.GetLitMaterial("BarrierBlack", CyclawPalette.Hex("#22262E"), 0.35f);
-            for (int i = 0; i < 6; i++)
-                CyclawMesh.Box("Stripe", b, new Vector3(-0.55f + i * 0.22f, 0.85f, 0), new Vector3(0.23f, 0.22f, 0.07f), 0.02f, i % 2 == 0 ? y : k);
-            foreach (float x in new[] { -0.5f, 0.5f }) CyclawMesh.Box("Leg", b, new Vector3(x, 0.42f, 0), new Vector3(0.06f, 0.84f, 0.4f), 0.025f, k, 1f, 0.2f);
-            var c = b.gameObject.AddComponent<BoxCollider>();
-            c.center = new Vector3(0, 0.6f, 0); c.size = new Vector3(1.4f, 1.2f, 0.3f);
-        }
-
         public static void SpawnCone(Transform parent, Vector3 pos)
         {
             var g = new GameObject("Cone") { layer = CyclawLayers.Prop };
@@ -159,18 +148,6 @@ namespace Cyclaw
             CyclawMesh.Box("Base", g, new Vector3(0, 0.025f, 0), new Vector3(0.4f, 0.05f, 0.4f), 0.02f, o);
             CyclawMesh.Box("Cone", g, new Vector3(0, 0.37f, 0), new Vector3(0.30f, 0.66f, 0.30f), 0.14f, o, 0.28f, 0.28f);
             CyclawMesh.Box("Band", g, new Vector3(0, 0.40f, 0), new Vector3(0.222f, 0.13f, 0.222f), 0.06f, w, 0.8f, 0.8f);
-        }
-
-        private void Update()
-        {
-            if (Gm == null || Gm.State != GameState.Playing || !OnCourse) return;
-            float d = S - Gm.PlayerS;
-            if (d > -4f && d < 24f) Gm.RegisterAheadAlert("工事中  後ろを [E] 確認して右へよけよう", AlertTone.Warning, Mathf.Max(6f, d));
-            if (!_warned && d < -12f)
-            {
-                _warned = true;
-                if (Time.time - Player.LastLookCheckTime < 9f) Gm.AwardSafeBonus("後方確認してから進路変更！", 20);
-            }
         }
     }
 
@@ -195,7 +172,7 @@ namespace Cyclaw
             ChunkyCharacter.Part("Wand", PrimitiveType.Capsule, hand, new Vector3(0, -0.34f, 0.22f), new Vector3(0.07f, 0.25f, 0.07f), red, Quaternion.Euler(80, 0, 0));
             var cone = new GameObject("FlyingCone") { layer = CyclawLayers.Ragdoll };
             cone.transform.position = go.transform.position + Vector3.up * 1.1f + go.transform.right * 0.5f;
-            ConeZone.BuildConeVisual(cone.transform);
+            Cones.BuildConeVisual(cone.transform);
             cone.AddComponent<CapsuleCollider>().radius = 0.15f;
             var rb = cone.AddComponent<Rigidbody>();
             rb.linearVelocity = new Vector3(Random.Range(-1.5f, 1.5f), 5.5f, Random.Range(-1.5f, 1.5f));
@@ -260,7 +237,7 @@ namespace Cyclaw
             _ring.localRotation = Quaternion.Euler(0, Time.time * 70f, 0);
             _ring.localPosition = new Vector3(0, 9.4f + Mathf.Sin(Time.time * 2.4f) * 0.3f, 0);
             for (int i = 0; i < _flags.Count; i++) _flags[i].localRotation = Quaternion.Euler(Mathf.Sin(Time.time * 3f + i * 0.7f) * 16f, 0, 180);
-            if (_cleared || Gm == null || Gm.State != GameState.Playing || Player.IsCrashed) return;
+            if (_cleared || !Live() || Gm.State != GameState.Playing || Player.IsCrashed) return;
             if (FrontS > S && Mathf.Abs(Gm.PlayerLateral) < 8f)
             {
                 _cleared = true;

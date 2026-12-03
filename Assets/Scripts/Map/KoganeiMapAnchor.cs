@@ -8,6 +8,8 @@ namespace Cyclaw
     {
         BikeLane,
         Junction,
+        /// <summary>Shop car park: nothing is judged here.</summary>
+        Lot,
         Road,
         Sidewalk,
         OffRoad
@@ -41,16 +43,44 @@ namespace Cyclaw
         private readonly List<Vector3> _stage13Centerline = new List<Vector3>();
         private readonly List<Vector3> _stage4Centerline = new List<Vector3>();
 
-        // Active stage centerline (white divider line down the middle of the real asphalt road)
-        private readonly List<Vector3> _activeCenterline = new List<Vector3>();
-        // Cumulative arc lengths along _activeCenterline for smooth distance-based lookahead
-        private readonly List<float> _cumLengths = new List<float>();
+        /// <summary>One course centreline. A stage uses one; free roam keeps all three alive and binds whichever is asked for.</summary>
+        public class Course
+        {
+            public readonly List<Vector3> line = new List<Vector3>();
+            public readonly List<float> cum = new List<float>();
+            public readonly Dictionary<int, float> edges = new Dictionary<int, float>();
+            public float length, trafficOffset;
+            public RoadPath traffic;
+            /// <summary>From here on the road is a dual carriageway: the oncoming side is beyond the median.</summary>
+            public float dividedFrom = float.MaxValue;
+        }
+        private readonly List<Course> _courses = new List<Course> { new Course() };
+        public int Bound { get; private set; }
+        public int CourseCount => _courses.Count;
+        public void Bind(int i) => Bound = i < _courses.Count ? i : 0;
+        private Course C => _courses[Bound];
+        private List<Vector3> _activeCenterline => C.line;
+        private List<float> _cumLengths => C.cum;
 
         public IReadOnlyList<Vector3> ActiveStageSpine => _activeCenterline;
-        public float ActiveRouteLength { get; private set; }
+        public float ActiveRouteLength { get => C.length; private set => C.length = value; }
         /// <summary>Whole road for AI cars; path distance = route distance + TrafficPathOffset.</summary>
-        public RoadPath TrafficPath { get; private set; }
-        public float TrafficPathOffset { get; private set; }
+        public RoadPath TrafficPath { get => C.traffic; private set => C.traffic = value; }
+        public float TrafficPathOffset { get => C.trafficOffset; private set => C.trafficOffset = value; }
+        public bool Divided(float s) => s > C.dividedFrom;
+
+        // Tohachi-doro, measured on the road mesh (x, z). The course keeps 5.9 m from the kerb of the westbound carriageway.
+        private static readonly float[] TohachiCourse =
+        {
+            370.9f, 533.5f, 373.4f, 523.5f, 377.3f, 514.5f, 383.6f, 509.4f, 392f, 507.7f, 405f, 507.2f, 420f, 506.8f, 435f, 506.5f, 450f, 506.2f, 465f, 506.1f,
+            480f, 506.7f, 495f, 507.8f, 510f, 508.8f, 525f, 510.3f, 537f, 511.7f, 546f, 513.0f, 552.5f, 516.2f, 555.8f, 521.5f, 556f, 528f, 554.5f, 535f, 552.8f, 544f
+        };
+        private static readonly float[] TohachiRoad =
+        {
+            -240f, 519.8f, -165f, 517.5f, -90f, 515.5f, -15f, 513.7f, 60f, 512.3f, 135f, 510.6f, 210f, 507.9f, 270f, 505.0f, 315f, 503.2f, 360f, 501.7f, 405f, 500.3f, 435f, 499.7f,
+            465f, 499.3f, 480f, 499.8f, 495f, 500.7f, 510f, 501.6f, 525f, 503.0f, 540f, 504.9f, 555f, 507.2f, 570f, 510.0f, 585f, 513.0f, 600f, 516.6f, 615f, 520.8f, 630f, 525.3f,
+            645f, 530.1f, 660f, 535.7f, 690f, 547.6f, 720f, 560.3f, 780f, 585.9f, 840f, 611.5f, 900f, 637.2f, 960f, 662.2f
+        };
         public Vector3 ActiveGoalPosition { get; private set; }
         public Vector3 ActiveGoalForward { get; private set; } = Vector3.back;
 
@@ -217,15 +247,76 @@ namespace Cyclaw
             }
         }
 
+        private List<Vector3> SourceLine(int route)
+        {
+            if (route == 1 && _stage4Centerline.Count >= 4) return _stage4Centerline;
+            if (route != 2) return _stage13Centerline;
+            var l = new List<Vector3>();
+            foreach (var q in _stage13Centerline) { if (q.z < 543f) break; l.Add(q); }
+            for (int i = 0; i < TohachiCourse.Length; i += 2) l.Add(SnapToGround(new Vector3(TohachiCourse[i], 5f, TohachiCourse[i + 1]), 4f));
+            return l;
+        }
+
+        private static List<Vector3> Densify(List<Vector3> src, Func<Vector3, Vector3> snap)
+        {
+            var raw = new RoadPath(src);
+            var dense = new List<Vector3>();
+            for (float s = 0f; s < raw.Length; s += 4f) dense.Add(snap(raw.Sample(s, 0f, out _)));
+            dense.Add(snap(src[src.Count - 1]));
+            return dense;
+        }
+
+        /// <summary>The real through roads: Shin-Koganei Kaido, Koganei Kaido and Tohachi-doro.</summary>
+        public RoadPath[] BuildRoadNetwork()
+        {
+            var ta = Resources.Load<TextAsset>("koganei_routes_mats");
+            var shin = new List<Vector3>(); var kaido = new List<Vector3>(); var tohachi = new List<Vector3>();
+            ParseSplineArray(ta.text, "shin_centerline_exact", shin);
+            ParseSplineArray(ta.text, "kaido_centerline_exact", kaido);
+            // The exact Kaido line ends early; the stage line carries on up the hill to the station
+            if (_stage4Centerline.Count > 0)
+            {
+                float far = new RoadPath(kaido).Project(_stage4Centerline[_stage4Centerline.Count - 1], out float off);
+                if (off > 12f)
+                {
+                    Vector3 end = kaido[kaido.Count - 1];
+                    int from = 0; float best = float.MaxValue;
+                    for (int i = 0; i < _stage4Centerline.Count; i++) { float d = (_stage4Centerline[i] - end).sqrMagnitude; if (d < best) { best = d; from = i; } }
+                    for (int i = from + 1; i < _stage4Centerline.Count; i++) kaido.Add(_stage4Centerline[i]);
+                }
+            }
+            for (int i = 0; i < TohachiRoad.Length; i += 2) tohachi.Add(new Vector3(TohachiRoad[i], 4.5f, TohachiRoad[i + 1]));
+            Vector3 Snap(Vector3 q) => SnapToGround(q, 4f);
+            return new[] { new RoadPath(Densify(shin, Snap)), new RoadPath(Densify(kaido, Snap)), new RoadPath(Densify(tohachi, Snap)) };
+        }
+
         public void BuildStageRoute(StageDef stage)
         {
-            _activeCenterline.Clear();
-            _cumLengths.Clear();
+            _courses.Clear();
+            _courses.Add(new Course());
+            Bound = 0;
+            BuildCourse(stage.route, stage.targetLandmarkName);
+        }
 
-            List<Vector3> source = (stage.index == 3 && _stage4Centerline.Count >= 4) ? _stage4Centerline : _stage13Centerline;
+        /// <summary>All three courses at once for free roam (0 = Shin-Koganei to the burger shop, 1 = Kaido to the station, 2 = Tohachi to the 7-Eleven).</summary>
+        public void BuildFreeRoam()
+        {
+            _courses.Clear();
+            for (int r = 0; r < 3; r++)
+            {
+                _courses.Add(new Course());
+                Bound = r;
+                BuildCourse(r, "");
+            }
+            Bound = 0;
+        }
+
+        private void BuildCourse(int route, string landmark)
+        {
+            List<Vector3> source = SourceLine(route);
 
             // Stop smoothly right next to the destination landmark along the real road centerline!
-            Vector3 landmarkPos = GetLandmarkPosition(stage.targetLandmarkName,
+            Vector3 landmarkPos = GetLandmarkPosition(landmark,
                 source.Count > 0 ? source[source.Count - 1] : CampusSpawnPos);
 
             // Project the landmark onto the centreline so the goal stands exactly beside it, not at the nearest vertex
@@ -258,7 +349,6 @@ namespace Cyclaw
             for (float s = 0f; s < raw.Length; s += 4f) dense.Add(SnapToGround(raw.Sample(s, 0f, out _), 4f));
             dense.Add(SnapToGround(full[full.Count - 1], 4f));
             TrafficPath = new RoadPath(dense);
-            _edges.Clear();
             TrafficPathOffset = pre;
 
             // Compute cumulative arc length
@@ -272,6 +362,9 @@ namespace Cyclaw
                 _cumLengths.Add(totalLen);
             }
             ActiveRouteLength = Mathf.Max(1f, totalLen);
+            if (route == 2)
+                for (int i = 0; i < _activeCenterline.Count; i++)
+                    if (_activeCenterline[i].x > 396f && _activeCenterline[i].z < 530f) { C.dividedFrom = _cumLengths[i]; break; }
 
             // Set exact Goal position on the LEFT riding lane at the end of the route
             if (_activeCenterline.Count >= 2)
@@ -397,13 +490,12 @@ namespace Cyclaw
             return p;
         }
 
-        private readonly Dictionary<int, float> _edges = new Dictionary<int, float>();
 
         /// <summary>Distance from the centreline to where the pavement starts (5.6 m on Kaido, 6.2 m beside the blue lane).</summary>
         public float SidewalkEdge(float s, float side)
         {
             int key = Mathf.RoundToInt(s / 3f) * 2 + (side > 0f ? 1 : 0);
-            if (_edges.TryGetValue(key, out float e)) return e;
+            if (C.edges.TryGetValue(key, out float e)) return e;
             e = 5.7f;
             for (float l = 5.0f; l < 7.2f; l += 0.1f)
             {
@@ -412,7 +504,7 @@ namespace Cyclaw
                 e = l;
                 break;
             }
-            _edges[key] = e;
+            C.edges[key] = e;
             return e;
         }
 
@@ -449,6 +541,7 @@ namespace Cyclaw
         {
             bool Has(string k) => n.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0;
             if (Has("Sign") || Has("Building") || Has("Pole")) return RoadSurfaceKind.OffRoad;
+            if (Has("ShopLot")) return RoadSurfaceKind.Lot;
             if (Has("BikeLane")) return RoadSurfaceKind.BikeLane;
             if (Has("Junction")) return RoadSurfaceKind.Junction;
             if (Has("Sidewalk")) return RoadSurfaceKind.Sidewalk;

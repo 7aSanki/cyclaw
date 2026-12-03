@@ -19,7 +19,7 @@ namespace Cyclaw
     /// Master controller for Cyclaw (サイクロー): game states, the violation point & card system, stage building
     /// from StageLayout, continuous law monitoring, safe-riding combo, day/night atmosphere and rewards.
     /// </summary>
-    public class CyclawGameManager : MonoBehaviour
+    public partial class CyclawGameManager : MonoBehaviour
     {
         public static CyclawGameManager Instance { get; private set; }
 
@@ -34,7 +34,9 @@ namespace Cyclaw
 
         public GameState State { get; private set; } = GameState.Title;
         public int CurrentStageIndex { get; private set; }
-        public StageDef CurrentStage => CyclawDatabase.Stages[Mathf.Clamp(CurrentStageIndex, 0, CyclawDatabase.Stages.Length - 1)];
+        /// <summary>Riding freely through the whole town: same rules, but no timer and no arrest.</summary>
+        public bool FreeRide { get; private set; }
+        public StageDef CurrentStage => FreeRide ? CyclawDatabase.FreeRoam : CyclawDatabase.Stages[Mathf.Clamp(CurrentStageIndex, 0, CyclawDatabase.Stages.Length - 1)];
 
         // Live run state
         public int ViolationPoints { get; private set; }
@@ -45,15 +47,31 @@ namespace Cyclaw
         public float StageElapsed { get; private set; }
         public float DistanceToGoal { get; private set; }
         public float Progress01 { get; private set; }
-        public float PlayerS { get; private set; }
-        public float PlayerLateral { get; private set; }
+
+        // Position relative to every live course. Zones bind their own course before they read it; everyone else reads the main one.
+        private readonly float[] _s = new float[3], _lat = new float[3], _off = new float[3], _way = { 1f, 1f, 1f };
+        private int B => mapAnchor.Bound;
+        public int MainCourse { get; private set; }
+        public float PlayerS { get => _s[B]; private set => _s[B] = value; }
+        public float PlayerLateral { get => _lat[B]; private set => _lat[B] = value; }
+        /// <summary>Straight distance to the course line; grows when the rider leaves it.</summary>
+        public float RouteDist => _off[B];
+        /// <summary>-1 when riding the course backwards (free roam only).</summary>
+        public float Dir => _way[B];
+        public void Bind(int course) => mapAnchor.Bind(course);
+        public void BindMain() => mapAnchor.Bind(MainCourse);
+        /// <summary>Lateral position in the rider's own carriageway: about -5.6 at the left kerb, 0 at the centre line.</summary>
+        public float LaneLat => !mapAnchor.Divided(PlayerS) ? PlayerLateral * Dir : Dir > 0f ? PlayerLateral : 13.9f - PlayerLateral;
+        private float _centreUntil;
+        /// <summary>道交法17条5項: passing an obstacle is a reason to leave the left half.</summary>
+        public void AllowCentre() => _centreUntil = Time.time + 0.5f;
         public string CurrentLaneStatusJp { get; private set; } = "左側通行 OK";
         public bool IsLaneBad { get; private set; }
         public bool IsWrongSideNow { get; private set; }
         public bool IsSidewalkNow { get; private set; }
         public float CountdownLeft { get; private set; }
         /// <summary>Traffic and people keep living behind the title and garage screens.</summary>
-        public bool WorldLive => State == GameState.Playing || State == GameState.Title || State == GameState.Garage;
+        public bool WorldLive => State == GameState.Playing || State == GameState.Title || State == GameState.Garage || State == GameState.Shop;
         public string ClearRank { get; private set; } = "B";
         public readonly List<RecordedViolation> RunViolations = new List<RecordedViolation>();
 
@@ -121,9 +139,9 @@ namespace Cyclaw
                 globalVolume.profile = _profile;
             }
             if (mapAnchor != null && mapAnchor.mapRoot != null)
-                foreach (var r in mapAnchor.mapRoot.GetComponentsInChildren<Renderer>())
+                foreach (var r in FindObjectsByType<MeshRenderer>())
                     foreach (var m in r.sharedMaterials)
-                        if (m != null && (m.name.StartsWith("Mat_Tex_Bldg") || m.name.Contains("Window_DarkGlass") || m.name.Contains("Streetlight_Glass") || m.name.StartsWith("Mat_Sign_")))
+                        if (m != null && (m.name.StartsWith("Mat_Tex_Bldg") || m.name.Contains("Window_DarkGlass") || m.name.Contains("Streetlight_Glass") || m.name.StartsWith("Mat_Sign_") || m.name.StartsWith("Shop_Lit")))
                         { _windowRenderers.Add(r); break; }
 
             if (player != null)
@@ -141,6 +159,7 @@ namespace Cyclaw
 
         private void Update()
         {
+            if (mapAnchor != null) BindMain();
             if (HandleKeys()) return;
             UpdateLamps();
             if (State == GameState.Title) TitleRide(Time.deltaTime);
@@ -175,6 +194,7 @@ namespace Cyclaw
 
             MonitorLane(dt);
             MonitorLight(dt);
+            if (FreeRide) { UpdateFreeRide(dt); return; }
             if (CurrentStage.hasPhoneTemptation) UpdatePhone(dt);
             player.SignalPose = navGuide.TurnAngle < -25f ? HandSignal.Left : navGuide.TurnAngle > 25f ? HandSignal.Right : HandSignal.Stop;
             if (Mathf.Abs(navGuide.TurnAngle) > 25f) TryHandSignalBonus("turn" + Mathf.RoundToInt(PlayerS / 90f), player.SignalPose);
@@ -204,25 +224,38 @@ namespace Cyclaw
             bool esc = kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame;
             if (esc && ui != null && ui.HandleBack()) return true;
             if (esc && State == GameState.Garage) { ReturnToTitle(); return true; }
+            if (State == GameState.Shop) { if (esc) { CloseShop(); return true; } return false; }
             if (State == GameState.Playing)
             {
-                if (kb.rKey.wasPressedThisFrame) { StartStage(CurrentStageIndex); return true; }
+                if (kb.rKey.wasPressedThisFrame) { if (FreeRide) HandleRecover(); else StartStage(CurrentStageIndex); return true; }
+                if (FreeRide && FreeKeys(kb)) return true;
                 if (esc) { SetState(GameState.Paused); return true; }
                 if (PhoneAlertActive && kb.fKey.wasPressedThisFrame) HandlePhoneCheckPressed();
             }
             else if (State == GameState.Paused && esc) { SetState(GameState.Playing); return true; }
-            else if ((State == GameState.Busted || State == GameState.StageClear || State == GameState.Paused) && kb.rKey.wasPressedThisFrame) { StartStage(CurrentStageIndex); return true; }
+            else if ((State == GameState.Busted || State == GameState.StageClear || State == GameState.Paused) && kb.rKey.wasPressedThisFrame) { if (FreeRide) StartFreeRide(CurrentStage.isNightMode); else StartStage(CurrentStageIndex); return true; }
             return false;
         }
 
         // ---------------------------------------------------------------- rules
         private void TrackPlayer()
         {
-            mapAnchor.EvaluateRoadPosition(player.transform.position, out float lat, out float prog, out float along, out _, out _);
-            PlayerLateral = lat;
-            PlayerS = along;
-            Progress01 = prog;
-            DistanceToGoal = Mathf.Max(0f, mapAnchor.ActiveRouteLength - 4f - along);
+            int best = 0;
+            for (int i = 0; i < mapAnchor.CourseCount; i++)
+            {
+                mapAnchor.Bind(i);
+                mapAnchor.EvaluateRoadPosition(player.transform.position, out float lat, out float prog, out float along, out Vector3 centre, out Vector3 road);
+                _lat[i] = lat; _s[i] = along;
+                Vector3 to = player.transform.position - centre; to.y = 0f;
+                _off[i] = to.magnitude;
+                if (FreeRide) { float d = Vector3.Dot(player.transform.forward, road); if (Mathf.Abs(d) > 0.35f) _way[i] = d > 0f ? 1f : -1f; }
+                else { _way[i] = 1f; Progress01 = prog; }
+                // Shared stretches belong to the lower course; change over only when clearly closer
+                if (_off[i] < _off[best] - 0.6f) best = i;
+            }
+            MainCourse = best;
+            BindMain();
+            DistanceToGoal = Mathf.Max(0f, mapAnchor.ActiveRouteLength - 4f - PlayerS);
         }
 
         private void MonitorLane(float dt)
@@ -231,7 +264,9 @@ namespace Cyclaw
             float v = player.CurrentSpeed;
             IsSidewalkNow = surface == RoadSurfaceKind.Sidewalk;
             // White centreline = 0. Right half of the carriageway is oncoming traffic; junctions are never judged.
-            IsWrongSideNow = surface != RoadSurfaceKind.Junction && !IsSidewalkNow && PlayerLateral > 0.9f && PlayerLateral < 7f && v > 1.2f && !player.IsDismounted;
+            bool divided = mapAnchor.Divided(PlayerS), onCourse = RouteDist < (divided ? 21f : 7.5f), judged = onCourse && surface != RoadSurfaceKind.Junction && surface != RoadSurfaceKind.Lot;
+            bool wrong = !divided ? PlayerLateral * Dir > 0.9f : Dir > 0f ? PlayerLateral > 7f : PlayerLateral < 6f;
+            IsWrongSideNow = judged && !IsSidewalkNow && wrong && v > 1.2f && !player.IsDismounted && Time.time > _centreUntil;
             bool sidewalkFast = IsSidewalkNow && !player.IsDismounted && v > 2.9f;
             IsLaneBad = IsWrongSideNow || sidewalkFast;
 
@@ -239,10 +274,12 @@ namespace Cyclaw
             else if (IsWrongSideNow) CurrentLaneStatusJp = "右側逆走！";
             else if (sidewalkFast) CurrentLaneStatusJp = "歩道は徐行！";
             else if (IsSidewalkNow) CurrentLaneStatusJp = "歩道 徐行中";
+            else if (surface == RoadSurfaceKind.Lot) CurrentLaneStatusJp = "駐車場";
+            else if (!onCourse) CurrentLaneStatusJp = "生活道路";
             else if (surface == RoadSurfaceKind.Junction) CurrentLaneStatusJp = "交差点";
             else if (player.IsOneHandedActive) CurrentLaneStatusJp = "手信号";
             else if (player.IsCrawling) CurrentLaneStatusJp = "徐行中";
-            else if (PlayerLateral > -2.4f) CurrentLaneStatusJp = "もっと左端へ";
+            else if (LaneLat > -2.4f && Time.time > _centreUntil) CurrentLaneStatusJp = "もっと左端へ";
             else CurrentLaneStatusJp = "左側通行 OK";
 
             if (IsWrongSideNow)
@@ -319,16 +356,20 @@ namespace Cyclaw
         private void HandleRecover()
         {
             if (State != GameState.Playing) return;
-            float s = Mathf.Max(1f, PlayerS - 2f);
+            BindMain();
+            if (FreeRide && RouteDist > 12f) { RecoverInTown(); return; }
+            float s = Mathf.Max(1f, PlayerS - 2f * Dir);
             for (int i = 0; i < 8; i++)
             {
-                Vector3 p = mapAnchor.SampleRouteByDistance(s, KoganeiMapAnchor.LeftLaneOffset, out Vector3 f);
+                float lane = Dir > 0f ? KoganeiMapAnchor.LeftLaneOffset : mapAnchor.Divided(s) ? 18.0f : -KoganeiMapAnchor.LeftLaneOffset;
+                Vector3 p = mapAnchor.SampleRouteByDistance(s, lane, out Vector3 f);
+                f *= Dir;
                 if (!Physics.CheckCapsule(p + Vector3.up * 0.7f, p + Vector3.up * 1.4f, 0.4f, CyclawLayers.WorldMask | CyclawLayers.ActorMask) || i == 7)
                 {
                     player.RecoverAt(p, f);
                     return;
                 }
-                s = Mathf.Max(1f, s - 2.5f);
+                s = Mathf.Max(1f, s - 2.5f * Dir);
             }
         }
 
@@ -349,6 +390,12 @@ namespace Cyclaw
                 ui?.ShowSafeBonusToast("パトカーの目の前で違反！ 現行犯 +1pt");
             }
             ViolationPoints += pts;
+            if (FreeRide)
+            {
+                int cost = Mathf.Min(CyclawSave.SafePoints, pts * 15);
+                CyclawSave.SafePoints -= cost;
+                if (cost > 0) ui?.ShowSafeBonusToast($"違反 −{cost} SP");
+            }
             _recoveryTimer = 0f;
             BreakCombo();
             RunViolations.Add(new RecordedViolation { def = def, points = pts, timestamp = StageElapsed });
@@ -360,7 +407,7 @@ namespace Cyclaw
             LawPolicePopIn.Spawn(this);
             ui?.ShowViolationPopup(def, pts);
 
-            if (ViolationPoints >= MaxViolationPoints && _bustTimer <= 0f)
+            if (!FreeRide && ViolationPoints >= MaxViolationPoints && _bustTimer <= 0f)
             {
                 // Let the gag play out in slow motion before the result card covers it
                 _bustTimer = 1.7f;
@@ -388,9 +435,14 @@ namespace Cyclaw
 
         public void ShowHintToast(string msg) => ui?.ShowSafeBonusToast(msg);
 
+        /// <summary>A friendly telling-off: no ticket, but the safe-riding combo is gone.</summary>
+        public void ScoldToast(string msg) { BreakCombo(); ui?.ShowSafeBonusToast(msg); CyclawAudio.Instance?.PlayThud(0.2f); }
+
         // ---------------------------------------------------------------- stages
         public void PreviewStageBackdrop(int stageIndex)
         {
+            FreeRide = false;
+            MainCourse = 0;
             CurrentStageIndex = Mathf.Clamp(stageIndex, 0, CyclawDatabase.Stages.Length - 1);
             ClearActors();
             if (mapAnchor != null) mapAnchor.BuildStageRoute(CurrentStage);
@@ -398,7 +450,8 @@ namespace Cyclaw
             if (player == null || mapAnchor == null) return;
             player.ResetForStage(mapAnchor.CampusSpawnPos, mapAnchor.CampusForward, CurrentStage.isNightMode);
             player.ControlsEnabled = false;
-            PlayerS = 0f;
+            PlayerS = PlayerLateral = 0f;
+            _off[0] = 0f; _way[0] = 1f;
         }
 
         private void ClearActors()
@@ -411,7 +464,21 @@ namespace Cyclaw
         public void StartStage(int stageIndex)
         {
             PreviewStageBackdrop(stageIndex);
-            StageDef stage = CurrentStage;
+            ResetRun();
+            TrackPlayer();
+            SpawnActors();
+            navGuide?.RebuildGroundChevrons();
+            CountdownLeft = 3.2f;
+            SetState(GameState.Playing);
+            player.ControlsEnabled = false;
+            cameraRig?.SnapBehind();
+            ShowHintToast(CurrentStage.isNightMode ? "夜だ！ 走る前に [L] でライト点灯" : $"目的地：{CurrentStage.destinationJp}");
+        }
+
+        public void Restart() { if (FreeRide) StartFreeRide(CurrentStage.isNightMode); else StartStage(CurrentStageIndex); }
+
+        private void ResetRun()
+        {
             ViolationPoints = 0;
             MaxViolationPoints = 6 + CyclawSave.GetCurrentCharacter().bonusMaxViolationPts + CyclawSave.GetUpgradeLevel(UpgradeType.LawShield);
             RunSafePointsEarned = Combo = BestCombo = 0;
@@ -419,66 +486,89 @@ namespace Cyclaw
             RunViolations.Clear();
             _cooldowns.Clear();
             _signalled.Clear();
-            _wrongSideTimer = _sidewalkTimer = _noLightTimer = _recoveryTimer = 0f;
+            _wrongSideTimer = _sidewalkTimer = _noLightTimer = _recoveryTimer = _centreUntil = 0f;
             PhoneAlertActive = false;
             _phoneCooldown = 14f;
+            _bustTimer = 0f;
             IsLaneBad = IsWrongSideNow = IsSidewalkNow = false;
             ui?.ResetRunPopups();
-
-            TrackPlayer();
-            SpawnStageActors(stage);
-            navGuide?.RebuildGroundChevrons();
-            CountdownLeft = 3.2f;
-            _bustTimer = 0f;
-            SetState(GameState.Playing);
-            player.ControlsEnabled = false;
-            cameraRig?.SnapBehind();
-            ShowHintToast(stage.isNightMode ? "夜だ！ 走る前に [L] でライト点灯" : $"目的地：{stage.destinationJp}");
         }
 
-        private void SpawnStageActors(StageDef stage, bool menu = false)
+        private T Zone<T>(string n) where T : Component
         {
-            _actors = new GameObject("StageActors_" + stage.index).transform;
+            var g = new GameObject(n);
+            g.transform.SetParent(_actors, false);
+            return g.AddComponent<T>();
+        }
+
+        private void SpawnActors(bool menu = false)
+        {
+            _actors = new GameObject("StageActors_" + CurrentStage.index).transform;
             if (mapAnchor.ActiveStageSpine.Count < 2) return;
-            StageLayout layout = StageLayout.For(stage.index);
-            float goal = mapAnchor.ActiveRouteLength - 4f;
-
-            T Zone<T>(string n) where T : Component
-            {
-                var g = new GameObject(n);
-                g.transform.SetParent(_actors, false);
-                return g.AddComponent<T>();
-            }
-
-            if (menu) layout = StageLayout.ForMenu(layout);
-            else Zone<StageGoalArch>("Goal").Setup(this);
             _traffic = Zone<TrafficDirector>("Traffic");
+            _traffic.Begin(this);
+            // Course 5 and free roam use the real through roads; courses 1-4 keep their own road with its cross streets
+            bool net = FreeRide || CurrentStage.route == 2;
+            if (net) _traffic.BuildNetwork(mapAnchor.BuildRoadNetwork());
+            for (int c = 0; c < mapAnchor.CourseCount; c++)
+            {
+                mapAnchor.Bind(c);
+                StageLayout layout = FreeRide ? StageLayout.Free(c) : StageLayout.For(CurrentStage.index);
+                if (menu) layout = StageLayout.ForMenu(layout);
+                SpawnCourse(layout, net, menu, FreeRide ? (c == 0 ? 0f : c == 1 ? 175f : 330f) : 0f, c);
+                if (!net)
+                {
+                    _traffic.Fill(_traffic.Roads[0], layout.carsSameWay, layout.carsOncoming, CurrentStage.hasPolicePatrol);
+                    for (int i = 1; i < _traffic.Roads.Count; i++) _traffic.FillShort(_traffic.Roads[i]);
+                }
+            }
+            BindMain();
+            if (net)
+                for (int i = 0; i < _traffic.Roads.Count; i++)
+                    _traffic.Fill(_traffic.Roads[i], i == 2 ? 5 : 3, i == 2 ? 6 : 4, CurrentStage.hasPolicePatrol && (FreeRide ? i == 1 : i == 2));
+        }
+
+        private void SpawnCourse(StageLayout layout, bool net, bool menu, float from, int course)
+        {
+            float goal = mapAnchor.ActiveRouteLength - 4f;
+            if (!menu && !FreeRide) Zone<StageGoalArch>("Goal").Setup(this);
+            var signals = new List<TrafficSignalZone>();
             for (int i = 0; i < layout.signals.Count; i++)
             {
                 // Junction lights just past the goal still run so the traffic there makes sense
                 if (layout.signals[i].stopS > goal + 25f) break;
                 var z = Zone<TrafficSignalZone>("Signal_" + i);
                 z.Setup(this, layout.signals[i], i * 6.5f + 2f);
-                _traffic.Signals.Add(z);
+                signals.Add(z);
             }
-            foreach (float s in layout.stops) if (s < goal - 12f) Zone<StopSignZone>("Stop_" + s).Setup(this, s);
-            int k = stage.index;
+            if (net) foreach (var z in signals) _traffic.AddSignal(z); else _traffic.BuildCourse(layout, signals);
+            foreach (float s in layout.stops) if (s < goal - 12f) { var z = Zone<StopSignZone>("Stop_" + s); z.Setup(this, s); _traffic.AddZone(z); }
+            if (layout.driveway > 0f && !menu) Zone<StopSignZone>("Driveway").Setup(this, layout.driveway, true);
+            int k = CurrentStage.index + course;
             foreach (float s in layout.crossings)
             {
                 if (s > goal - 12f) continue;
+                bool sign = System.Array.Exists(layout.stops, x => x < s && x > s - 8f);
                 var z = Zone<CrosswalkZone>("Crosswalk_" + s);
-                z.Setup(this, s, k++);
-                _traffic.Crossings.Add(z);
+                z.Setup(this, s, k++, sign);
+                _traffic.AddZone(z);
             }
+            foreach (float s in layout.works) if (s < goal - 25f) { var z = Zone<RoadWorksZone>("Works_" + s); z.Setup(this, s); _traffic.AddZone(z); }
             foreach (float s in layout.cats) if (s < goal - 12f) Zone<KoganeiCatHazard>("Cat_" + s).Setup(this, s);
-            foreach (float s in layout.coneZones) if (s < goal - 25f) Zone<ConeZone>("Cones_" + s).Setup(this, s);
-            _traffic.Setup(this, layout, stage.hasPolicePatrol);
+            foreach (float s in layout.balls) if (s < goal - 12f) Zone<BallKidZone>("Ball_" + s).Setup(this, s);
+            foreach (float s in layout.trash) if (s < goal - 20f) Zone<GarbageZone>("Garbage_" + s).Setup(this, s, _traffic);
+            for (int i = 0; i < layout.sirens.Length; i++) Zone<SirenEvent>("Siren_" + i).Setup(this, layout.sirens[i], _traffic, (i + CurrentStage.index) % 2 == 0);
 
             var people = new GameObject("Strollers").transform;
             people.SetParent(_actors, false);
-            int n = Mathf.Clamp(Mathf.RoundToInt(goal / 30f), 10, 40);
+            int n = Mathf.Clamp(Mathf.RoundToInt((goal - from) / 30f), 8, FreeRide ? 30 : 40);
             for (int i = 0; i < n; i++)
-                CityPerson.SpawnStroller(people, this, 14f + i * (goal - 20f) / n, i % 3 == 0 ? 1f : -1f, stage.index * 100 + i);
+            {
+                float s = from + 14f + i * (goal - from - 20f) / n;
+                bool split = mapAnchor.Divided(s);
+                if (split && s > goal - 40f) continue; // the last metres lead through the car park
+                CityPerson.SpawnStroller(people, this, s, !split && i % 3 == 0 ? 1f : -1f, CurrentStage.index * 100 + course * 40 + i);
+            }
         }
 
         // ---------------------------------------------------------------- atmosphere
@@ -503,6 +593,7 @@ namespace Cyclaw
             Material sky = night ? _nightSky : _daySky;
             if (sky != null) RenderSettings.skybox = sky;
 
+            KoganeiTown.Instance?.SetNight(night);
             var block = new MaterialPropertyBlock();
             foreach (var r in _windowRenderers)
             {
@@ -563,7 +654,7 @@ namespace Cyclaw
         // ---------------------------------------------------------------- flow
         public void CompleteCurrentStage()
         {
-            if (State != GameState.Playing || _bustTimer > 0f) return;
+            if (State != GameState.Playing || _bustTimer > 0f || FreeRide) return;
             StageDef st = CurrentStage;
             int pts = 0;
             foreach (var v in RunViolations) pts += v.points;
@@ -611,7 +702,7 @@ namespace Cyclaw
             Time.timeScale = 1f;
             PreviewStageBackdrop(MenuStage);
             PlayerS = _menuS = s;
-            SpawnStageActors(CurrentStage, true);
+            SpawnActors(true);
             navGuide?.RebuildGroundChevrons();
             Vector3 p = mapAnchor.SampleSlope(s, KoganeiMapAnchor.LeftLaneOffset, out Quaternion q);
             player.ResetForStage(p, q * Vector3.forward, false);

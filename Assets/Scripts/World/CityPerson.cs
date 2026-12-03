@@ -22,6 +22,7 @@ namespace Cyclaw
         private ChunkyCharacter _body;
         private float _s, _lat, _speed, _dir, _from, _pause, _dodge, _delay;
         private bool _walking, _kid;
+        private int _course;
         private Vector3 _vel, _dodgeDir;
 
         public Vector3 Velocity => _vel;
@@ -34,7 +35,7 @@ namespace Cyclaw
             var go = new GameObject("Person") { layer = CyclawLayers.Actor };
             go.transform.SetParent(parent, true);
             var p = go.AddComponent<CityPerson>();
-            p._gm = gm;
+            p._gm = gm; p._course = gm.mapAnchor.Bound;
             p._body = ChunkyCharacter.Create(go.transform, look);
             var c = go.AddComponent<CapsuleCollider>();
             c.center = new Vector3(0, 0.8f * look.scale, 0); c.height = 1.6f * look.scale; c.radius = 0.24f;
@@ -91,8 +92,9 @@ namespace Cyclaw
         private void Update()
         {
             if (_gm == null || !_gm.WorldLive) return;
+            _gm.Bind(_course);
             float dt = Time.deltaTime;
-            bool near = Mathf.Abs(_s - _gm.PlayerS) < 95f;
+            bool near = Mathf.Abs(_s - _gm.PlayerS) < 95f && _gm.RouteDist < 95f;
             if (_body.gameObject.activeSelf != near) _body.gameObject.SetActive(near);
             if (!near && _mode == Mode.Stroll) return;
 
@@ -148,6 +150,14 @@ namespace Cyclaw
                 if (!go) { if (_signal != null) _delay = Mathf.Max(_delay, 0.1f); return; }
                 _delay -= dt;
                 if (_delay <= 0f) _walking = true;
+                return;
+            }
+            // Never step into the side of a car that could not stop in time
+            if (Physics.CheckSphere(transform.position + Vector3.up * 0.8f + CrossDir(-_from) * Vector3.forward * 0.95f, 0.4f, CyclawLayers.CarMask))
+            {
+                _body.PoseIdle(Time.time + _s);
+                _blocked += dt;
+                if (_blocked > 1.6f) { _lat = Mathf.MoveTowards(_lat, _from * KerbAt(_from), 0.9f * dt); Place(Vector3.zero, dt); if (_blocked > 2.6f) _blocked = 0f; } // step back so the car can go
                 return;
             }
             float target = -_from * (KerbAt(-_from) + 0.2f);

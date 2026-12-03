@@ -40,6 +40,8 @@ namespace Cyclaw
             for (int i = 0; i < 8; i++) foreach (string k in new[] { "Cyclaw_CharUnlocked_", "Cyclaw_ZeroBadge_", "Cyclaw_BestTime_", "Cyclaw_Rank_" }) PlayerPrefs.DeleteKey(k + i);
             foreach (UpgradeType u in Enum.GetValues(typeof(UpgradeType))) PlayerPrefs.DeleteKey("Cyclaw_Upgrade_" + u);
             foreach (ViolationType v in Enum.GetValues(typeof(ViolationType))) PlayerPrefs.DeleteKey("Cyclaw_LawSeen_" + v);
+            PlayerPrefs.DeleteKey("Cyclaw_Bike");
+            for (int i = 0; i < CyclawBikes.All.Length; i++) { PlayerPrefs.DeleteKey("Cyclaw_BikeOwned_" + i); PlayerPrefs.DeleteKey("Cyclaw_BikePaint_" + i); }
             PlayerPrefs.Save();
         }
     }
@@ -195,7 +197,8 @@ namespace Cyclaw
             Color grey = CyclawPalette.Hex("#51627D");
             var menu = MakeMenu(_titlePanel.transform, new Vector2(92, -384), 500, new (string, string, string, Color, Action)[]
             {
-                ("ride", "コースを走る", "学校から駅まで、4つのコースに挑戦", RoadBlue, OpenStageSelect),
+                ("ride", "コースを走る", "学校から駅やお店まで、5つのコースに挑戦", RoadBlue, OpenStageSelect),
+                ("play", "フリーライド", "小金井の町を自由に走る。「あさひ」で自転車も買える", CyclawPalette.Hex("#168A52"), () => CyclawGameManager.Instance.StartFreeRide(false)),
                 ("garage", "ガレージ", "ライダーをえらんで、SPで強化", CyclawPalette.Hex("#E58A00"), () => CyclawGameManager.Instance.OpenGarage()),
                 ("book", "ルール図鑑", "青切符の反則金と、道路交通法の条文", CyclawPalette.Hex("#168A52"), () => SetRulesVisible(true)),
                 ("keys", "あそびかた", "キー操作と、基本のルール", CyclawPalette.Hex("#168A52"), () => SetHelpVisible(true)),
@@ -208,7 +211,9 @@ namespace Cyclaw
             _titleSpBadge = MakeCenteredText("SpTxt", sp.transform, "", 24, InkTitle, true);
             var law = MakeRoundedCard("LawPill", _titlePanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-262, -40), new Vector2(250, 54), HudDark, CyclawUISprites.Pill, true);
             _titleLawBadge = MakeCenteredText("LawTxt", law.transform, "", 20, CardWhite, true);
-            MakeText("Law2026", _titlePanel.transform, "", 1, TextAnchor.MiddleLeft, Color.clear, Vector2.zero, Vector2.one, false);
+            var credit = MakeText("Credit", _titlePanel.transform, "地図データ：国土地理院ベクトルタイル / © OpenStreetMap contributors", 15, TextAnchor.MiddleRight, CyclawPalette.Hex("#D5E2F5"), Vector2.zero, new Vector2(760, 26), false, shadow: true);
+            credit.rectTransform.anchorMin = credit.rectTransform.anchorMax = credit.rectTransform.pivot = new Vector2(1, 0);
+            credit.rectTransform.anchoredPosition = new Vector2(-56, 70);
         }
 
         public void AskQuit() => Confirm("ゲームをおわりますか？", "おわる", () =>
@@ -341,7 +346,7 @@ namespace Cyclaw
             var menu = MakeMenu(_pausePanel.transform, new Vector2(92, -318), 480, new (string, string, string, Color, Action)[]
             {
                 ("play", "走行にもどる", "Esc でも もどれます", CyclawPalette.Hex("#168A52"), () => CyclawGameManager.Instance.SetState(GameState.Playing)),
-                ("retry", "はじめからやり直す", "このコースを スタートから", RoadBlue, () => CyclawGameManager.Instance.StartStage(CyclawGameManager.Instance.CurrentStageIndex)),
+                ("retry", "はじめからやり直す", "スタート地点から もう一度", RoadBlue, () => CyclawGameManager.Instance.Restart()),
                 ("keys", "あそびかた", "キー操作と、基本のルール", RoadBlue, () => SetHelpVisible(true)),
                 ("gear", "設定", "音量・画面・画質", CyclawPalette.Hex("#51627D"), OpenSettings),
                 ("home", "タイトルにもどる", "ここまでに集めたSPは のこります", RedPop, () => CyclawGameManager.Instance.ReturnToTitle()),
@@ -358,9 +363,9 @@ namespace Cyclaw
             var sp = MakeRoundedCard("StageSp", _stageSelectPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-100, -66), new Vector2(200, 54), GoldPop, CyclawUISprites.Pill, true);
             _stageSpBadge = MakeCenteredText("SpVal", sp.transform, "", 24, InkTitle, true);
 
-            var rowGo = MakeRect("StageCardsRow", _stageSelectPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -8), new Vector2(1720, 700));
+            var rowGo = MakeRect("StageCardsRow", _stageSelectPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -8), new Vector2(1800, 640));
             var hlg = rowGo.AddComponent<HorizontalLayoutGroup>();
-            hlg.spacing = 28; hlg.childControlWidth = hlg.childControlHeight = true; hlg.childForceExpandWidth = hlg.childForceExpandHeight = true;
+            hlg.spacing = 20; hlg.childControlWidth = hlg.childControlHeight = true; hlg.childForceExpandWidth = hlg.childForceExpandHeight = true;
             _stageCardsRow = rowGo.transform;
             MakeTactileButton("BtnBack", _stageSelectPanel.transform, "もどる", new Vector2(0, 0), new Vector2(0, 0), new Vector2(100, 48), new Vector2(200, 62), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 22, () => CloseStageSelect());
             _stageSelectPanel.SetActive(false);
@@ -370,7 +375,7 @@ namespace Cyclaw
         {
             _stageSpBadge.text = $"★ {CyclawSave.SafePoints} SP";
             foreach (Transform c in _stageCardsRow) Destroy(c.gameObject);
-            string[] learn = { "左側通行と「止まれ」", "車の流れとスマホの誘惑", "夜道とライト", "ぜんぶ ＋ パトカー" };
+            string[] learn = { "左側通行と「止まれ」", "車の流れとスマホの誘惑", "夜道とライト", "ぜんぶ ＋ パトカー", "大通りと お店の入り方" };
             Button first = null;
             for (int i = 0; i < CyclawDatabase.Stages.Length; i++)
             {
@@ -381,35 +386,40 @@ namespace Cyclaw
                 var bg = card.AddComponent<Image>();
                 bg.sprite = CyclawUISprites.RoundedCard; bg.type = Image.Type.Sliced; bg.color = open ? CardWhite : CyclawPalette.Hex("#C4CEDC");
 
+                // Laid out for a 409 x 763 card, scaled to the width five cards leave
+                var inner = MakeRect("Inner", card.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(409, 748));
+                inner.GetComponent<RectTransform>().pivot = new Vector2(0.5f, 0.5f);
+                inner.transform.localScale = Vector3.one * 0.84f;
+                Transform body = inner.transform;
                 // Real view of the course
-                var mask = MakeRoundedCard("PhotoMask", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(384, 252), Color.white, CyclawUISprites.RoundedSmall, false);
+                var mask = MakeRoundedCard("PhotoMask", body, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(384, 252), Color.white, CyclawUISprites.RoundedSmall, false);
                 mask.AddComponent<Mask>().showMaskGraphic = true;
                 var photo = Picture("Photo", mask.transform, Art("stage_" + i), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(448, 252), open ? Color.white : new Color(0.34f, 0.38f, 0.46f));
                 photo.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-                var num = MakeRoundedCard("Num", card.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(26, -26), new Vector2(68, 68), st.isNightMode ? CyclawPalette.Hex("#2B3F86") : RoadBlue, CyclawUISprites.CircleFill, true);
+                var num = MakeRoundedCard("Num", body, new Vector2(0, 1), new Vector2(0, 1), new Vector2(26, -26), new Vector2(68, 68), st.isNightMode ? CyclawPalette.Hex("#2B3F86") : RoadBlue, CyclawUISprites.CircleFill, true);
                 MakeCenteredText("N", num.transform, (i + 1).ToString(), 36, CardWhite, true);
                 if (!open)
-                    Picture("Lock", card.transform, Art("ic_lock"), new Vector2(0.5f, 1), new Vector2(0, -90), new Vector2(96, 96), new Color(1, 1, 1, 0.92f));
+                    Picture("Lock", body, Art("ic_lock"), new Vector2(0.5f, 1), new Vector2(0, -90), new Vector2(96, 96), new Color(1, 1, 1, 0.92f));
 
                 string rank = CyclawSave.GetRank(i);
                 if (rank != "")
                 {
-                    var stamp = MakeRoundedCard("Rank", card.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -206), new Vector2(92, 92), rank == "S" ? GoldPop : rank == "A" ? RedPop : rank == "B" ? RoadBlue : CyclawPalette.Hex("#7C8AA0"), CyclawUISprites.CircleFill, true);
+                    var stamp = MakeRoundedCard("Rank", body, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -206), new Vector2(92, 92), rank == "S" ? GoldPop : rank == "A" ? RedPop : rank == "B" ? RoadBlue : CyclawPalette.Hex("#7C8AA0"), CyclawUISprites.CircleFill, true);
                     MakeCenteredText("R", stamp.transform, rank, 52, rank == "S" ? InkTitle : CardWhite, true);
                 }
 
-                MakeText("Dest", card.transform, st.destinationJp, 28, TextAnchor.MiddleLeft, InkTitle, new Vector2(26, -284), new Vector2(360, 44), true);
-                MakeText("Dist", card.transform, $"{st.approxDistanceMeters:0} m", 24, TextAnchor.MiddleLeft, RoadBlueDark, new Vector2(26, -332), new Vector2(150, 36), true);
-                MakeText("Time", card.transform, $"制限 {(int)st.timeLimitSeconds / 60}:{(int)st.timeLimitSeconds % 60:00}", 22, TextAnchor.MiddleLeft, InkBody, new Vector2(160, -332), new Vector2(220, 36), true);
+                MakeText("Dest", body, st.destinationJp, 28, TextAnchor.MiddleLeft, InkTitle, new Vector2(26, -284), new Vector2(360, 44), true);
+                MakeText("Dist", body, $"{st.approxDistanceMeters:0} m", 24, TextAnchor.MiddleLeft, RoadBlueDark, new Vector2(26, -332), new Vector2(150, 36), true);
+                MakeText("Time", body, $"制限 {(int)st.timeLimitSeconds / 60}:{(int)st.timeLimitSeconds % 60:00}", 22, TextAnchor.MiddleLeft, InkBody, new Vector2(160, -332), new Vector2(220, 36), true);
 
-                var les = MakeRoundedCard("Lesson", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -386), new Vector2(360, 58), st.isNightMode ? CyclawPalette.Hex("#DDE3FA") : CyclawPalette.Hex("#E1EEFF"), CyclawUISprites.RoundedSmall, false);
+                var les = MakeRoundedCard("Lesson", body, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -386), new Vector2(360, 58), st.isNightMode ? CyclawPalette.Hex("#DDE3FA") : CyclawPalette.Hex("#E1EEFF"), CyclawUISprites.RoundedSmall, false);
                 MakeCenteredText("L", les.transform, learn[i], 21, InkTitle, true);
 
                 float best = CyclawSave.GetBestTime(i);
-                MakeText("Rec", card.transform, !open ? $"コース{i}をクリアすると走れる" : best > 0.1f ? $"ベスト  {best:0.0} 秒" + (CyclawSave.HasZeroViolationBadge(i) ? "\n違反ゼロ達成！" : "") : "まだ走っていない", 21, TextAnchor.MiddleCenter, CyclawSave.HasZeroViolationBadge(i) ? CyclawPalette.Hex("#168A52") : InkBody, new Vector2(24, -460), new Vector2(360, 76), true);
+                MakeText("Rec", body, !open ? $"コース{i}をクリアすると走れる" : best > 0.1f ? $"ベスト  {best:0.0} 秒" + (CyclawSave.HasZeroViolationBadge(i) ? "\n違反ゼロ達成！" : "") : "まだ走っていない", 21, TextAnchor.MiddleCenter, CyclawSave.HasZeroViolationBadge(i) ? CyclawPalette.Hex("#168A52") : InkBody, new Vector2(24, -460), new Vector2(360, 76), true);
 
                 int idx = i;
-                var b = MakeTactileButton("Go", card.transform, open ? "走る" : "ロック中", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 26), new Vector2(360, 78),
+                var b = MakeTactileButton("Go", body, open ? "走る" : "ロック中", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 26), new Vector2(360, 78),
                     open ? GreenPop : CyclawPalette.Hex("#A9B5C6"), open ? CyclawPalette.Hex("#14854B") : CyclawPalette.Hex("#93A1B5"), open ? InkTitle : CardWhite, 28, () => CyclawGameManager.Instance.StartStage(idx));
                 b.interactable = open;
                 if (open) first = b;   // the newest unlocked course is preselected

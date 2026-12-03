@@ -1,0 +1,958 @@
+{
+  "schemaVersion": 1,
+  "blenderVersion": "5.2.3 LTS",
+  "coordinateSystem": {
+    "blender": "+Y forward, +Z up, +X right, ground Z=0, units=meters",
+    "unityAfterFbxImport": "+Z forward, +Y up, +X right, ground Y=0, scale=1.0"
+  },
+  "rigContract": {
+    "root": "Bike_XX_<Name>",
+    "tiltPivot": "TiltPivot",
+    "framePaint": "TiltPivot/Frame/FramePaint (single material for CyclawWardrobe bike paint)",
+    "frameDetails": "TiltPivot/Frame/FrameDetails",
+    "chain": "TiltPivot/Frame/Chain_Mesh",
+    "steerPivot": "TiltPivot/SteerPivot (local up axis pre-tilted to true head-tube angle)",
+    "headlightLens": "TiltPivot/SteerPivot/HeadlightLens (single material for L-key headlight toggle)",
+    "headlightSpot": "TiltPivot/SteerPivot/HeadlightSpot (empty marker for Unity SpotLight)",
+    "frontWheel": "TiltPivot/SteerPivot/FrontWheel (spins around local X)",
+    "backWheel": "TiltPivot/BackWheel (spins around local X)",
+    "crankPivot": "TiltPivot/CrankPivot (spins around local X)",
+    "pedalL": "TiltPivot/CrankPivot/PedalL (counter-rotates to stay level)",
+    "pedalR": "TiltPivot/CrankPivot/PedalR (counter-rotates to stay level)",
+    "seatPoint": "TiltPivot/SeatPoint (pelvis IK target)",
+    "gripL": "TiltPivot/SteerPivot/GripL (left hand IK target)",
+    "gripR": "TiltPivot/SteerPivot/GripR (right hand IK target)"
+  },
+  "animations": [
+    {
+      "name": "Idle",
+      "frames": 60,
+      "fps": 30,
+      "durationSec": 2.0,
+      "loop": true,
+      "description": "Stationary resting pose with gentle micro handlebar settle"
+    },
+    {
+      "name": "Ride_Pedal",
+      "frames": 30,
+      "fps": 30,
+      "durationSec": 1.0,
+      "loop": true,
+      "description": "Full pedaling loop: crank 360°, pedals counter-level, wheels 3x spin, subtle pedaling rock"
+    },
+    {
+      "name": "Coast_Freewheel",
+      "frames": 30,
+      "fps": 30,
+      "durationSec": 1.0,
+      "loop": true,
+      "description": "Coasting loop: wheels spin smoothly (2x) while crank & pedals stay stationary"
+    },
+    {
+      "name": "Steer_Left",
+      "frames": 40,
+      "fps": 30,
+      "durationSec": 1.33,
+      "loop": false,
+      "description": "Turns SteerPivot -28° left around tilted head-tube axis + realistic -14° left lean + rolling wheels"
+    },
+    {
+      "name": "Steer_Right",
+      "frames": 40,
+      "fps": 30,
+      "durationSec": 1.33,
+      "loop": false,
+      "description": "Turns SteerPivot +28° right around tilted head-tube axis + realistic +14° right lean + rolling wheels"
+    },
+    {
+      "name": "Brake_Stop",
+      "frames": 45,
+      "fps": 30,
+      "durationSec": 1.5,
+      "loop": false,
+      "description": "Decelerating wheels to stop with forward nose-dive braking pitch (-4.5°) and rebound"
+    },
+    {
+      "name": "Walk_Push",
+      "frames": 40,
+      "fps": 30,
+      "durationSec": 1.33,
+      "loop": true,
+      "description": "Dismounted walk-push loop: slow wheel roll (1x), stationary pedals, gentle upright push sway"
+    }
+  ],
+  "bicycles": [
+    {
+      "id": "01_Mamachari_Deluxe",
+      "displayName": "Mamachari Deluxe",
+      "displayNameAr": "ماماتشاري كلاسيكية",
+      "category": "City",
+      "fbx": "Tools/Bicycles/Models/01_Mamachari_Deluxe.fbx",
+      "glb": "Tools/Bicycles/Models/01_Mamachari_Deluxe.glb",
+      "previewPng": "Tools/Bicycles/Renders/01_Mamachari_Deluxe.png",
+      "defaultPaintHex": "#3FB08B",
+      "wheelRadius": 0.335,
+      "wheelbase": 1.12,
+      "headAngleDeg": 70.0,
+      "seatHeight": 0.887,
+      "handlebarHeight": 1.066,
+      "suggestedStats": {
+        "speedMult": 0.96,
+        "accelMult": 0.98,
+        "brakeMult": 1.05,
+        "handlingMult": 1.05
+      }
+    },
+    {
+      "id": "02_Road_Racer",
+      "displayName": "Aero Road Racer",
+      "displayNameAr": "دراجة سباق هوائية",
+      "category": "Sport",
+      "fbx": "Tools/Bicycles/Models/02_Road_Racer.fbx",
+      "glb": "Tools/Bicycles/Models/02_Road_Racer.glb",
+      "previewPng": "Tools/Bicycles/Renders/02_Road_Racer.png",
+      "defaultPaintHex": "#C81E1E",
+      "wheelRadius": 0.345,
+      "wheelbase": 1.114,
+      "headAngleDeg": 73.0,
+      "seatHeight": 0.977,
+      "handlebarHeight": 0.923,
+      "suggestedStats": {
+        "speedMult": 1.18,
+        "accelMult": 1.14,
+        "brakeMult": 1.08,
+        "handlingMult": 0.96
+      }
+    },
+    {
+      "id": "03_Mountain_Trail",
+      "displayName": "Mountain Trail MTB",
+      "displayNameAr": "دراجة جبلية بمساعدات",
+      "category": "Offroad",
+      "fbx": "Tools/Bicycles/Models/03_Mountain_Trail.fbx",
+      "glb": "Tools/Bicycles/Models/03_Mountain_Trail.glb",
+      "previewPng": "Tools/Bicycles/Renders/03_Mountain_Trail.png",
+      "defaultPaintHex": "#365314",
+      "wheelRadius": 0.355,
+      "wheelbase": 1.2,
+      "headAngleDeg": 66.5,
+      "seatHeight": 0.937,
+      "handlebarHeight": 1.043,
+      "suggestedStats": {
+        "speedMult": 1.02,
+        "accelMult": 1.05,
+        "brakeMult": 1.16,
+        "handlingMult": 1.1
+      }
+    },
+    {
+      "id": "04_BMX_Street",
+      "displayName": "Freestyle Street BMX",
+      "displayNameAr": "بي إم إكس ستريت",
+      "category": "Trick",
+      "fbx": "Tools/Bicycles/Models/04_BMX_Street.fbx",
+      "glb": "Tools/Bicycles/Models/04_BMX_Street.glb",
+      "previewPng": "Tools/Bicycles/Renders/04_BMX_Street.png",
+      "defaultPaintHex": "#1D4ED8",
+      "wheelRadius": 0.255,
+      "wheelbase": 0.9,
+      "headAngleDeg": 74.5,
+      "seatHeight": 0.65,
+      "handlebarHeight": 0.942,
+      "suggestedStats": {
+        "speedMult": 0.95,
+        "accelMult": 1.18,
+        "brakeMult": 1.05,
+        "handlingMult": 1.22
+      }
+    },
+    {
+      "id": "05_Student_Crossbike",
+      "displayName": "Student Crossbike",
+      "displayNameAr": "كروس بايك طلابي",
+      "category": "Commuter",
+      "fbx": "Tools/Bicycles/Models/05_Student_Crossbike.fbx",
+      "glb": "Tools/Bicycles/Models/05_Student_Crossbike.glb",
+      "previewPng": "Tools/Bicycles/Renders/05_Student_Crossbike.png",
+      "defaultPaintHex": "#1E3A5F",
+      "wheelRadius": 0.345,
+      "wheelbase": 1.169,
+      "headAngleDeg": 72.0,
+      "seatHeight": 0.937,
+      "handlebarHeight": 0.983,
+      "suggestedStats": {
+        "speedMult": 1.08,
+        "accelMult": 1.06,
+        "brakeMult": 1.12,
+        "handlingMult": 1.06
+      }
+    },
+    {
+      "id": "06_Electric_Mamachari",
+      "displayName": "Electric-Assist Mamachari",
+      "displayNameAr": "ماماتشاري كهربائية ببطارية",
+      "category": "E-Assist",
+      "fbx": "Tools/Bicycles/Models/06_Electric_Mamachari.fbx",
+      "glb": "Tools/Bicycles/Models/06_Electric_Mamachari.glb",
+      "previewPng": "Tools/Bicycles/Renders/06_Electric_Mamachari.png",
+      "defaultPaintHex": "#C7A57E",
+      "wheelRadius": 0.325,
+      "wheelbase": 1.18,
+      "headAngleDeg": 70.5,
+      "seatHeight": 0.873,
+      "handlebarHeight": 1.042,
+      "suggestedStats": {
+        "speedMult": 1.04,
+        "accelMult": 1.22,
+        "brakeMult": 1.08,
+        "handlingMult": 1.02
+      }
+    },
+    {
+      "id": "07_Beach_Cruiser",
+      "displayName": "Retro Beach Cruiser",
+      "displayNameAr": "بيتش كروزر كلاسيكية",
+      "category": "Cruiser",
+      "fbx": "Tools/Bicycles/Models/07_Beach_Cruiser.fbx",
+      "glb": "Tools/Bicycles/Models/07_Beach_Cruiser.glb",
+      "previewPng": "Tools/Bicycles/Renders/07_Beach_Cruiser.png",
+      "defaultPaintHex": "#0EA5E9",
+      "wheelRadius": 0.345,
+      "wheelbase": 1.22,
+      "headAngleDeg": 68.0,
+      "seatHeight": 0.84,
+      "handlebarHeight": 1.088,
+      "suggestedStats": {
+        "speedMult": 0.94,
+        "accelMult": 0.94,
+        "brakeMult": 1.0,
+        "handlingMult": 1.04
+      }
+    },
+    {
+      "id": "08_Tokyo_Urban",
+      "displayName": "Tokyo Urban Commuter",
+      "displayNameAr": "دراجة شبابية عصرية",
+      "category": "Urban",
+      "fbx": "Tools/Bicycles/Models/08_Tokyo_Urban.fbx",
+      "glb": "Tools/Bicycles/Models/08_Tokyo_Urban.glb",
+      "previewPng": "Tools/Bicycles/Renders/08_Tokyo_Urban.png",
+      "defaultPaintHex": "#7C1D36",
+      "wheelRadius": 0.335,
+      "wheelbase": 1.144,
+      "headAngleDeg": 72.5,
+      "seatHeight": 0.951,
+      "handlebarHeight": 0.988,
+      "suggestedStats": {
+        "speedMult": 1.06,
+        "accelMult": 1.08,
+        "brakeMult": 1.06,
+        "handlingMult": 1.1
+      }
+    },
+    {
+      "id": "09_Vintage_Tourer",
+      "displayName": "Vintage Tourer",
+      "displayNameAr": "دراجة سياحية ريترو",
+      "category": "Touring",
+      "fbx": "Tools/Bicycles/Models/09_Vintage_Tourer.fbx",
+      "glb": "Tools/Bicycles/Models/09_Vintage_Tourer.glb",
+      "previewPng": "Tools/Bicycles/Renders/09_Vintage_Tourer.png",
+      "defaultPaintHex": "#114B29",
+      "wheelRadius": 0.345,
+      "wheelbase": 1.144,
+      "headAngleDeg": 72.0,
+      "seatHeight": 0.979,
+      "handlebarHeight": 0.95,
+      "suggestedStats": {
+        "speedMult": 1.04,
+        "accelMult": 1.0,
+        "brakeMult": 1.04,
+        "handlingMult": 1.02
+      }
+    },
+    {
+      "id": "10_Fat_Scrambler",
+      "displayName": "Fat-Tire Scrambler",
+      "displayNameAr": "سكرامبلر بإطارات عريضة",
+      "category": "Scrambler",
+      "fbx": "Tools/Bicycles/Models/10_Fat_Scrambler.fbx",
+      "glb": "Tools/Bicycles/Models/10_Fat_Scrambler.glb",
+      "previewPng": "Tools/Bicycles/Renders/10_Fat_Scrambler.png",
+      "defaultPaintHex": "#23252A",
+      "wheelRadius": 0.305,
+      "wheelbase": 1.19,
+      "headAngleDeg": 67.0,
+      "seatHeight": 0.81,
+      "handlebarHeight": 1.034,
+      "suggestedStats": {
+        "speedMult": 1.06,
+        "accelMult": 1.12,
+        "brakeMult": 1.14,
+        "handlingMult": 0.98
+      }
+    }
+  ],
+  "materials": {
+    "Accent_#EFE6D5": {
+      "color": [
+        0.8632,
+        0.7913,
+        0.6654
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Brass_Metal": {
+      "color": [
+        0.624,
+        0.3515,
+        0.0437
+      ],
+      "roughness": 0.2,
+      "metallic": 0.92,
+      "emission": 0.0
+    },
+    "Brushed_Alloy": {
+      "color": [
+        0.4233,
+        0.4793,
+        0.5647
+      ],
+      "roughness": 0.28,
+      "metallic": 0.84,
+      "emission": 0.0
+    },
+    "Chrome_Metal": {
+      "color": [
+        0.6867,
+        0.7454,
+        0.8228
+      ],
+      "roughness": 0.12,
+      "metallic": 0.95,
+      "emission": 0.0
+    },
+    "Dark_Metal": {
+      "color": [
+        0.0168,
+        0.0212,
+        0.0296
+      ],
+      "roughness": 0.36,
+      "metallic": 0.72,
+      "emission": 0.0
+    },
+    "Gold_Anodized": {
+      "color": [
+        0.6584,
+        0.3231,
+        0.0296
+      ],
+      "roughness": 0.18,
+      "metallic": 0.9,
+      "emission": 0.0
+    },
+    "Grip_#7A4820": {
+      "color": [
+        0.1946,
+        0.0648,
+        0.0144
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Gumwall_Rubber": {
+      "color": [
+        0.4621,
+        0.2307,
+        0.0762
+      ],
+      "roughness": 0.72,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Headlight_Warm": {
+      "color": [
+        1.0,
+        0.9047,
+        0.6172
+      ],
+      "roughness": 0.08,
+      "metallic": 0.05,
+      "emission": 3.2
+    },
+    "Headlight_Yellow": {
+      "color": [
+        1.0,
+        0.5776,
+        0.016
+      ],
+      "roughness": 0.08,
+      "metallic": 0.05,
+      "emission": 3.0
+    },
+    "Leather_Bag": {
+      "color": [
+        0.1714,
+        0.0513,
+        0.013
+      ],
+      "roughness": 0.55,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "LED_Green": {
+      "color": [
+        0.016,
+        0.5583,
+        0.1119
+      ],
+      "roughness": 0.12,
+      "metallic": 0.0,
+      "emission": 3.8
+    },
+    "Matte_Black_Plastic": {
+      "color": [
+        0.0123,
+        0.0152,
+        0.0212
+      ],
+      "roughness": 0.52,
+      "metallic": 0.08,
+      "emission": 0.0
+    },
+    "Matte_Carbon": {
+      "color": [
+        0.0137,
+        0.0168,
+        0.0232
+      ],
+      "roughness": 0.34,
+      "metallic": 0.28,
+      "emission": 0.0
+    },
+    "Paint_#3FB08B": {
+      "color": [
+        0.0497,
+        0.4342,
+        0.2582
+      ],
+      "roughness": 0.2,
+      "metallic": 0.18,
+      "emission": 0.0
+    },
+    "Reflector_Red": {
+      "color": [
+        0.7454,
+        0.0176,
+        0.0343
+      ],
+      "roughness": 0.15,
+      "metallic": 0.05,
+      "emission": 2.0
+    },
+    "Rim_#E2E8F0_0.92": {
+      "color": [
+        0.7605,
+        0.807,
+        0.8714
+      ],
+      "roughness": 0.14,
+      "metallic": 0.92,
+      "emission": 0.0
+    },
+    "Saddle_#7A4820": {
+      "color": [
+        0.1946,
+        0.0648,
+        0.0144
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Shock_Red": {
+      "color": [
+        0.6939,
+        0.0194,
+        0.0194
+      ],
+      "roughness": 0.22,
+      "metallic": 0.3,
+      "emission": 0.0
+    },
+    "Tire_Rubber": {
+      "color": [
+        0.0103,
+        0.013,
+        0.0176
+      ],
+      "roughness": 0.78,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Water_Bottle": {
+      "color": [
+        0.7605,
+        0.807,
+        0.8714
+      ],
+      "roughness": 0.32,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Whitewall_Rubber": {
+      "color": [
+        0.8228,
+        0.7758,
+        0.6795
+      ],
+      "roughness": 0.7,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Wicker_Basket": {
+      "color": [
+        0.4793,
+        0.2307,
+        0.0612
+      ],
+      "roughness": 0.72,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Accent_#F8FAFC": {
+      "color": [
+        0.9387,
+        0.956,
+        0.9734
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#1A1E26": {
+      "color": [
+        0.0103,
+        0.013,
+        0.0194
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#C81E1E": {
+      "color": [
+        0.5776,
+        0.013,
+        0.013
+      ],
+      "roughness": 0.14,
+      "metallic": 0.2,
+      "emission": 0.0
+    },
+    "Rim_#1E222A_0.28": {
+      "color": [
+        0.013,
+        0.016,
+        0.0232
+      ],
+      "roughness": 0.28,
+      "metallic": 0.28,
+      "emission": 0.0
+    },
+    "Saddle_#1A1E26": {
+      "color": [
+        0.0103,
+        0.013,
+        0.0194
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#84CC16": {
+      "color": [
+        0.2307,
+        0.6038,
+        0.008
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#1C2028": {
+      "color": [
+        0.0116,
+        0.0144,
+        0.0212
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#365314": {
+      "color": [
+        0.0369,
+        0.0865,
+        0.007
+      ],
+      "roughness": 0.26,
+      "metallic": 0.2,
+      "emission": 0.0
+    },
+    "Rim_#1E232B_0.45": {
+      "color": [
+        0.013,
+        0.0168,
+        0.0242
+      ],
+      "roughness": 0.3,
+      "metallic": 0.45,
+      "emission": 0.0
+    },
+    "Saddle_#1C2028": {
+      "color": [
+        0.0116,
+        0.0144,
+        0.0212
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#EAB308": {
+      "color": [
+        0.8228,
+        0.4508,
+        0.0024
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#EAB308": {
+      "color": [
+        0.8228,
+        0.4508,
+        0.0024
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#1D4ED8": {
+      "color": [
+        0.0123,
+        0.0762,
+        0.6867
+      ],
+      "roughness": 0.2,
+      "metallic": 0.18,
+      "emission": 0.0
+    },
+    "Saddle_#181C24": {
+      "color": [
+        0.0091,
+        0.0116,
+        0.0176
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#38BDF8": {
+      "color": [
+        0.0395,
+        0.5089,
+        0.9387
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#1E232B": {
+      "color": [
+        0.013,
+        0.0168,
+        0.0242
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#1E3A5F": {
+      "color": [
+        0.013,
+        0.0423,
+        0.1144
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Rim_#272D37_0.55": {
+      "color": [
+        0.0203,
+        0.0262,
+        0.0382
+      ],
+      "roughness": 0.25,
+      "metallic": 0.55,
+      "emission": 0.0
+    },
+    "Saddle_#1E232B": {
+      "color": [
+        0.013,
+        0.0168,
+        0.0242
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#4A2E1B": {
+      "color": [
+        0.0685,
+        0.0273,
+        0.011
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#4A2E1B": {
+      "color": [
+        0.0685,
+        0.0273,
+        0.011
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#C7A57E": {
+      "color": [
+        0.5711,
+        0.3763,
+        0.2086
+      ],
+      "roughness": 0.22,
+      "metallic": 0.14,
+      "emission": 0.0
+    },
+    "Rim_#D8E0EA_0.9": {
+      "color": [
+        0.6867,
+        0.7454,
+        0.8228
+      ],
+      "roughness": 0.16,
+      "metallic": 0.9,
+      "emission": 0.0
+    },
+    "Saddle_#4A2E1B": {
+      "color": [
+        0.0685,
+        0.0273,
+        0.011
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#F43F5E": {
+      "color": [
+        0.9047,
+        0.0497,
+        0.1119
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#C2844B": {
+      "color": [
+        0.5395,
+        0.2307,
+        0.0704
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#0EA5E9": {
+      "color": [
+        0.0044,
+        0.3763,
+        0.8148
+      ],
+      "roughness": 0.2,
+      "metallic": 0.18,
+      "emission": 0.0
+    },
+    "Rim_#F43F5E_0.35": {
+      "color": [
+        0.9047,
+        0.0497,
+        0.1119
+      ],
+      "roughness": 0.2,
+      "metallic": 0.35,
+      "emission": 0.0
+    },
+    "Saddle_#C2844B": {
+      "color": [
+        0.5395,
+        0.2307,
+        0.0704
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#D6DCE5": {
+      "color": [
+        0.6724,
+        0.7157,
+        0.7835
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#5C341B": {
+      "color": [
+        0.107,
+        0.0343,
+        0.011
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#7C1D36": {
+      "color": [
+        0.2016,
+        0.0123,
+        0.0369
+      ],
+      "roughness": 0.26,
+      "metallic": 0.2,
+      "emission": 0.0
+    },
+    "Saddle_#5C341B": {
+      "color": [
+        0.107,
+        0.0343,
+        0.011
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#CFA03B": {
+      "color": [
+        0.624,
+        0.3515,
+        0.0437
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#7D411D": {
+      "color": [
+        0.2051,
+        0.0529,
+        0.0123
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#114B29": {
+      "color": [
+        0.0056,
+        0.0704,
+        0.0222
+      ],
+      "roughness": 0.2,
+      "metallic": 0.18,
+      "emission": 0.0
+    },
+    "Rim_#E2E8F0_0.94": {
+      "color": [
+        0.7605,
+        0.807,
+        0.8714
+      ],
+      "roughness": 0.12,
+      "metallic": 0.94,
+      "emission": 0.0
+    },
+    "Saddle_#7D411D": {
+      "color": [
+        0.2051,
+        0.0529,
+        0.0123
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    },
+    "Accent_#C46324": {
+      "color": [
+        0.552,
+        0.1248,
+        0.0176
+      ],
+      "roughness": 0.24,
+      "metallic": 0.22,
+      "emission": 0.0
+    },
+    "Grip_#6E3B1D": {
+      "color": [
+        0.1559,
+        0.0437,
+        0.0123
+      ],
+      "roughness": 0.66,
+      "metallic": 0.0,
+      "emission": 0.0
+    },
+    "Paint_#23252A": {
+      "color": [
+        0.0168,
+        0.0185,
+        0.0232
+      ],
+      "roughness": 0.32,
+      "metallic": 0.35,
+      "emission": 0.0
+    },
+    "Rim_#C46324_0.72": {
+      "color": [
+        0.552,
+        0.1248,
+        0.0176
+      ],
+      "roughness": 0.22,
+      "metallic": 0.72,
+      "emission": 0.0
+    },
+    "Saddle_#6E3B1D": {
+      "color": [
+        0.1559,
+        0.0437,
+        0.0123
+      ],
+      "roughness": 0.52,
+      "metallic": 0.02,
+      "emission": 0.0
+    }
+  }
+}

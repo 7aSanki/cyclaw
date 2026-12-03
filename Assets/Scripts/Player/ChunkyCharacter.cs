@@ -469,7 +469,9 @@ namespace Cyclaw
         public const int Actor = 8;    // cars, pedestrians, cats
         public const int Ragdoll = 9;  // thrown rider / bike
         public const int Prop = 10;    // knock-over street props
+        public const int Car = 11;     // moving vehicles
         public const int WorldMask = 1 << World;
-        public const int ActorMask = 1 << Actor;
+        public const int CarMask = 1 << Car;
+        public const int ActorMask = 1 << Actor | CarMask;
     }
 }

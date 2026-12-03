@@ -46,6 +46,20 @@ namespace Cyclaw
             Vector3 smooth = s > w && s < Length - w ? (a + b + c * 2f) * 0.25f : c;
             return smooth + Vector3.Cross(Vector3.up, forward) * lateral;
         }
+
+        /// <summary>Distance along the path closest to a world point.</summary>
+        public float Project(Vector3 p, out float off)
+        {
+            float best = float.MaxValue, at = 0f;
+            for (int i = 0; i < _p.Count - 1; i++)
+            {
+                Vector3 ab = Flat(_p[i + 1] - _p[i]), ap = Flat(p - _p[i]);
+                float t = Mathf.Clamp01(Vector3.Dot(ap, ab) / Mathf.Max(0.0001f, ab.sqrMagnitude)), d = (ap - ab * t).sqrMagnitude;
+                if (d < best) { best = d; at = Mathf.Lerp(_len[i], _len[i + 1], t); }
+            }
+            off = Mathf.Sqrt(best);
+            return at;
+        }
     }
 
     /// <summary>Small procedural meshes that keep the world soft-edged instead of boxy.</summary>

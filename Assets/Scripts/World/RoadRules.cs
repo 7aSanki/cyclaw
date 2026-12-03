@@ -13,12 +13,26 @@ namespace Cyclaw
         protected KoganeiMapAnchor Map;
         public float S { get; protected set; }
 
-        protected float FrontS => Gm.PlayerS + 0.95f;
-        protected bool OnCourse => Mathf.Abs(Gm.PlayerLateral) < 9f;
+        private int _course;
+        /// <summary>+1 when the rider travels along the course, -1 when riding it the other way (free roam only).</summary>
+        protected float D => Gm.Dir;
+        protected float FrontS => Gm.PlayerS + 0.95f * D;
+        /// <summary>Metres the rider still has to the zone, whichever way they come from.</summary>
+        protected float Ahead => (S - FrontS) * D;
+        protected bool OnCourse => Gm.RouteDist < (Map.Divided(S) ? 21f : 9f);
+        protected bool FarAway => Gm.FreeRide && (Mathf.Abs(Gm.PlayerS - S) > 75f || Gm.RouteDist > 75f);
+
+        /// <summary>Every zone works in the space of its own course; call this first in Update.</summary>
+        protected bool Live()
+        {
+            if (Gm == null) return false;
+            Gm.Bind(_course);
+            return true;
+        }
 
         protected void Init(CyclawGameManager gm, float s)
         {
-            Gm = gm; Player = gm.player; Map = gm.mapAnchor; S = s;
+            Gm = gm; Player = gm.player; Map = gm.mapAnchor; S = s; _course = Map.Bound;
             transform.position = Map.SampleRouteByDistance(s, 0f, out Vector3 f);
             transform.rotation = Quaternion.LookRotation(f, Vector3.up);
         }
@@ -75,7 +89,8 @@ namespace Cyclaw
         public bool CrossTrafficGo => Color == SignalColor.Red && RedElapsed > 1.3f && RedElapsed < Red - 3.2f;
 
         private float _t, _prevFront;
-        private bool _approachTrigger, _waited, _ticketed;
+        private bool _approachTrigger, _waited, _ticketed, _junction;
+        private float _prevDir = 1f;
         private readonly List<Renderer[]> _lamps = new List<Renderer[]>();
         private readonly List<Renderer> _walk = new List<Renderer>(), _dont = new List<Renderer>();
         private Light _glow;
@@ -85,12 +100,12 @@ namespace Cyclaw
         {
             Init(gm, spec.stopS);
             CrossS = spec.crossS;
-            bool junction = spec.backS > 0f;
+            bool junction = _junction = spec.backS > 0f;
             BackS = junction ? spec.backS : CrossS * 2f - S;
             float crossB = junction ? BackS - 3.1f : CrossS;   // crossing on the far arm
-            _approachTrigger = spec.plan == SignalPlan.TurnsRedOnApproach;
+            _approachTrigger = spec.plan == SignalPlan.TurnsRedOnApproach && !gm.FreeRide;
             _t = _approachTrigger ? 0f : phase;
-            _prevFront = float.MinValue;
+            _prevFront = float.MaxValue;
 
             if (!junction)
             {
@@ -183,8 +198,8 @@ namespace Cyclaw
 
         private void Update()
         {
-            if (Gm == null || !Gm.WorldLive) return;
-            float dist = S - FrontS;
+            if (!Live() || !Gm.WorldLive) return;
+            float line = D > 0f ? S : BackS, dist = (line - FrontS) * D;
 
             // "It always turns red when I'm in a hurry": stays green until the rider has fair braking room
             if (_approachTrigger)
@@ -210,18 +225,18 @@ namespace Cyclaw
             foreach (var r in _walk) r.sharedMaterial = walk || flash ? LampGreen : Off;
             foreach (var r in _dont) r.sharedMaterial = !walk && !flash && !(Color == SignalColor.Red && RedElapsed >= Red - 3.2f) ? LampRed : Off;
 
-            float front = FrontS;
+            if (D != _prevDir) { _prevDir = D; _prevFront = float.MaxValue; }
             if (Gm.State == GameState.Playing && OnCourse && !Player.IsCrashed)
             {
                 if (dist > -0.3f && dist < 46f) Announce(dist);
                 if (Color == SignalColor.Red && dist > -0.3f && dist < 8f && Player.CurrentSpeed < 0.35f) _waited = true;
-                if (Color == SignalColor.Red && !_ticketed && _prevFront > S - 4f && _prevFront <= S + 0.35f && front > S + 0.35f)
+                if (Color == SignalColor.Red && !_ticketed && _prevFront < 4f && _prevFront >= -0.35f && dist < -0.35f)
                 {
                     _ticketed = true; _waited = false;
                     Gm.ReportViolation(ViolationType.RedLight, transform.position);
                 }
             }
-            _prevFront = front;
+            _prevFront = dist;
         }
 
         private void Announce(float dist)
@@ -239,25 +254,30 @@ namespace Cyclaw
     }
 
     /// <summary>
-    /// 「止まれ」 at a real side-street mouth. The law (道交法43条) asks for a complete stop before the line;
-    /// the look check (E) is the extra-credit habit the game teaches.
+    /// 「止まれ」, only where the law needs it: at a junction or crossing without a signal (道交法43条), or before a driveway
+    /// that crosses the pavement (道交法17条2項). Cars obey the junction signs exactly like the rider.
     /// </summary>
     public class StopSignZone : RouteZone
     {
-        private bool _stopped, _done;
+        private bool _stopped, _done, _driveway;
         private float _still;
         private Renderer _pad;
+        public bool ForCars => !_driveway;
 
-        public void Setup(CyclawGameManager gm, float s)
+        public void Setup(CyclawGameManager gm, float s, bool driveway = false)
         {
             Init(gm, s);
-            PaintStopLine(0f, -5.2f, -0.25f);
-            Transform word = CyclawMesh.Quad("Tomare", transform, Vector3.zero, new Vector2(2.0f, 5.4f), "road_tomare", true);
-            Vector3 wp = Map.SampleSlope(S - 4.6f, -3.1f, out Quaternion wq);
-            word.SetPositionAndRotation(wp + wq * Vector3.up * 0.025f, wq * Quaternion.Euler(90, 0, 0));
-            Vector3 foot = AtKerb(0.3f, -1f, 0.25f);
-            Pole(foot, 2.8f);
-            CyclawMesh.Quad("Sign", transform, foot + new Vector3(0, 2.6f, -0.08f), new Vector2(1.15f, 1.03f), "sign_stop", false, true);
+            _driveway = driveway;
+            if (!driveway)
+            {
+                PaintStopLine(0f, -5.2f, -0.25f);
+                Transform word = CyclawMesh.Quad("Tomare", transform, Vector3.zero, new Vector2(2.0f, 5.4f), "road_tomare", true);
+                Vector3 wp = Map.SampleSlope(S - 4.6f, -3.1f, out Quaternion wq);
+                word.SetPositionAndRotation(wp + wq * Vector3.up * 0.025f, wq * Quaternion.Euler(90, 0, 0));
+                Vector3 foot = AtKerb(0.3f, -1f, 0.25f);
+                Pole(foot, 2.8f);
+                CyclawMesh.Quad("Sign", transform, foot + new Vector3(0, 2.6f, -0.08f), new Vector2(1.15f, 1.03f), "sign_stop", false, true);
+            }
             _pad = Paint("ZonePad", -1.5f, -4.2f, new Vector3(1.7f, 0.016f, 2.4f), Pad("Wait", CyclawPalette.CautionYellow)).GetComponent<Renderer>();
         }
 
@@ -265,16 +285,18 @@ namespace Cyclaw
 
         private void Update()
         {
-            if (_done || Gm == null || Gm.State != GameState.Playing || Player.IsCrashed || !OnCourse) return;
-            float dist = S - FrontS;
+            if (!Live() || Gm.State != GameState.Playing) return;
+            if (_done && FarAway) { _done = _stopped = false; _still = 0f; _pad.sharedMaterial = Pad("Wait", CyclawPalette.CautionYellow); }
+            if (_done || Player.IsCrashed || !OnCourse || D < 0f) return;
+            float dist = Ahead;
             int vision = CyclawSave.GetUpgradeLevel(UpgradeType.SafetyVision);
 
             if (dist > -0.6f && dist < 38f)
             {
                 int m = Mathf.Max(0, Mathf.RoundToInt(dist));
-                if (_stopped) Gm.RegisterAheadAlert("停止 OK！  [E] で右・左・右を確認！", AlertTone.Safe, 0.1f);
-                else if (m <= 7) Gm.RegisterAheadAlert("ここで [S] 完全停止！  → [E] 左右確認", AlertTone.Danger, dist);
-                else Gm.RegisterAheadAlert($"「止まれ」  {m}m 先で一時停止", AlertTone.Warning, dist);
+                if (_stopped) Gm.RegisterAheadAlert(Player.IsLookingAround ? "右… 左… 右…  よく見て" : "停止 OK！  [E] で右・左・右を確認！", AlertTone.Safe, 0.1f);
+                else if (m <= 7) Gm.RegisterAheadAlert(_driveway ? "歩道の手前で [S] 一時停止！  → [E] 左右確認" : "ここで [S] 完全停止！  → [E] 左右確認", AlertTone.Danger, dist);
+                else Gm.RegisterAheadAlert(_driveway ? $"お店に入る前に 歩道の手前で一時停止（{m}m）" : $"「止まれ」  {m}m 先で一時停止", AlertTone.Warning, dist);
                 if (dist > 1f && dist < 26f) Gm.TryHandSignalBonus(this, HandSignal.Stop);
             }
 
@@ -287,7 +309,7 @@ namespace Cyclaw
                     _pad.sharedMaterial = Pad("Stop", CyclawPalette.BrandBlue);
                     CyclawAudio.Instance?.PlayClick();
                 }
-                if (_stopped && Time.time - Player.LastLookCheckTime < 3f && !Player.IsLookingAround)
+                if (_stopped && Time.time - Player.LastLookCheckTime < BicycleController.LookSeconds + 2.5f && !Player.IsLookingAround)
                 {
                     _done = true;
                     _pad.sharedMaterial = Pad("Ok", CyclawPalette.SafeGreen);
@@ -318,31 +340,47 @@ namespace Cyclaw
     public class CrosswalkZone : RouteZone
     {
         private readonly List<CityPerson> _people = new List<CityPerson>();
-        private float _prevFront = float.MinValue;
+        private float _prevDist = float.MaxValue;
         private bool _judged, _yielded;
+        private int _seed;
         public bool Released { get; private set; }
         public bool Occupied { get { foreach (var p in _people) if (p != null && p.OnRoad) return true; return false; } }
 
-        public void Setup(CyclawGameManager gm, float s, int seed)
+        public void Setup(CyclawGameManager gm, float s, int seed, bool stopSignHere = false)
         {
             Init(gm, s);
+            _seed = seed;
             PaintZebra(0f);
-            PaintStopLine(-3.0f, -5.2f, -0.25f, 0.3f);
-            PaintStopLine(3.0f, 0.25f, 5.2f, 0.3f);
+            if (!stopSignHere) PaintStopLine(-3.0f, -5.2f, -0.25f, 0.3f);
+            if (!Map.Divided(s)) PaintStopLine(3.0f, 0.25f, 5.2f, 0.3f);
             Vector3 foot = AtKerb(2.4f, -1f, 0.25f);
             Pole(foot, 2.9f);
             CyclawMesh.Quad("Sign", transform, foot + new Vector3(0, 2.7f, -0.08f), new Vector2(0.95f, 0.95f), "sign_crosswalk", false, true);
-            bool kids = seed % 2 == 0;
+            Gather();
+        }
+
+        private void Gather()
+        {
+            bool kids = _seed % 2 == 0;
             int n = kids ? 3 : 2;
             for (int i = 0; i < n; i++)
-                _people.Add(CityPerson.SpawnCrosser(transform, Gm, null, this, s + (i - (n - 1) * 0.5f) * 0.8f, seed % 3 == 1 ? 1f : -1f, kids));
+                _people.Add(CityPerson.SpawnCrosser(transform, Gm, null, this, S + (i - (n - 1) * 0.5f) * 0.8f, _seed % 3 == 1 ? 1f : -1f, kids));
         }
 
         private void Update()
         {
-            if (Gm == null || Gm.State != GameState.Playing) return;
-            float front = FrontS, dist = S - 3.0f - front;
-            if (!Released && dist < 24f && dist > -2f) Released = true;
+            if (!Live() || Gm.State != GameState.Playing) return;
+            float dist = Ahead - 3.0f;
+            if (Released && FarAway)
+            {
+                // New people gather at the crossing while nobody is looking
+                foreach (var p in _people) if (p != null) Destroy(p.gameObject);
+                _people.Clear();
+                Released = _judged = _yielded = false;
+                _seed++;
+                Gather();
+            }
+            if (!Released && dist < 24f && dist > -2f && OnCourse) Released = true;
 
             if (OnCourse && !_judged && !Player.IsCrashed)
             {
@@ -352,7 +390,7 @@ namespace Cyclaw
                     if (Player.CurrentSpeed < 0.6f && dist < 9f) { _yielded = true; Gm.RegisterAheadAlert("歩行者優先  渡り終わるまで待とう", AlertTone.Safe, dist); }
                     else Gm.RegisterAheadAlert($"歩行者が横断中！  [S] 停止して譲ろう（{Mathf.Max(0, Mathf.RoundToInt(dist))}m）", AlertTone.Danger, dist);
                 }
-                if (_prevFront < S - 1.6f && front >= S - 1.6f)
+                if (_prevDist > -1.4f && _prevDist < 6f && dist <= -1.4f)
                 {
                     _judged = true;
                     bool blocking = false;
@@ -362,7 +400,7 @@ namespace Cyclaw
                     else if (_yielded) Gm.AwardSafeBonus("横断歩道で歩行者に譲った！", 35);
                 }
             }
-            _prevFront = front;
+            _prevDist = dist;
         }
     }
 }

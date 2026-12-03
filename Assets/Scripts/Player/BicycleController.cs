@@ -27,10 +27,13 @@ namespace Cyclaw
         private const float BaseBrake = 6.6f;        // 0.67 g, strong city-bike brakes
         private const float CrawlMaxSpeed = 2.2f;    // 徐行 = 8 km/h
         private const float WalkPushSpeed = 1.7f;    // 押し歩き = 6 km/h
-        private const float Wheelbase = 1.12f;
+        /// <summary>One slow right-left-right check.</summary>
+        public const float LookSeconds = 2.6f;
+        private static float Wheelbase => CyclawBikes.Current.wheelbase;
         private const float MinTurnRadius = 2.1f;
         private const float MaxLateralAccel = 5.8f;
         private const float Gravity = 9.81f;
+        private const float MaxLean = 5f;
         private const float BodyRadius = 0.30f;
         private const float CrashSpeed = 3.9f;
 
@@ -128,7 +131,7 @@ namespace Cyclaw
             Quaternion yaw = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(f), 1f - Mathf.Exp(-5f * Time.deltaTime));
             float turn = Mathf.DeltaAngle(transform.eulerAngles.y, yaw.eulerAngles.y);
             transform.SetPositionAndRotation(pos, yaw);
-            LeanDeg = Mathf.Lerp(LeanDeg, Mathf.Clamp(-turn / Mathf.Max(0.001f, Time.deltaTime) * 0.5f, -14f, 14f), 0.1f);
+            LeanDeg = Mathf.Lerp(LeanDeg, Mathf.Clamp(-turn / Mathf.Max(0.001f, Time.deltaTime) * 0.15f, -4f, 4f), 0.1f);
             if (tiltPivot != null) tiltPivot.localRotation = Quaternion.Euler(pitch, 0f, LeanDeg);
             if (riderVisual != null)
                 riderVisual.UpdateAnimation(new RideAnimState { speed = speed, pedaling = true, leanDeg = LeanDeg, lookYaw = Mathf.Sin(Time.time * 0.5f) * 14f }, Time.deltaTime);
@@ -144,7 +147,7 @@ namespace Cyclaw
         {
             if (IsCrashed) return;
             CurrentSpeed *= 0.55f;
-            _leanVel += Random.value < 0.5f ? 130f : -130f;
+            _leanVel += Random.value < 0.5f ? 45f : -45f;
             if (riderVisual != null) riderVisual.TriggerViolationWobble();
         }
 
@@ -230,9 +233,11 @@ namespace Cyclaw
         {
             CharacterDef ch = CyclawSave.GetCurrentCharacter();
             float leg = 1f + CyclawSave.GetUpgradeLevel(UpgradeType.LegStrength) * 0.06f;
-            float maxSpd = BaseMaxSpeed * ch.speedMult * leg;
-            float accel = BaseAccel * ch.speedMult * leg;
-            float brakeForce = BaseBrake * ch.brakeMult * (1f + CyclawSave.GetUpgradeLevel(UpgradeType.BrakeMastery) * 0.12f);
+            BikeDef bike = CyclawBikes.Current;
+            float pep = _boost > 0f ? 1.12f : 1f;
+            float maxSpd = Mathf.Min(BaseMaxSpeed * ch.speedMult * leg * bike.speed * pep, 12.2f);
+            float accel = BaseAccel * ch.speedMult * leg * bike.accel * pep;
+            float brakeForce = BaseBrake * ch.brakeMult * bike.brake * (1f + CyclawSave.GetUpgradeLevel(UpgradeType.BrakeMastery) * 0.12f);
             MaxSpeedNow = maxSpd;
             float cap = IsDismounted ? WalkPushSpeed : (IsCrawling ? CrawlMaxSpeed : maxSpd);
 
@@ -263,23 +268,27 @@ namespace Cyclaw
             SteerInput = Mathf.MoveTowards(SteerInput, Mathf.Clamp(steer + wobble, -1f, 1f), dt * (Mathf.Abs(steer) > 0.1f ? 5.5f : 8f));
             float yawMax = IsDismounted
                 ? 1.9f * Mathf.Clamp01(CurrentSpeed / 0.5f)
-                : Mathf.Min(CurrentSpeed / MinTurnRadius, MaxLateralAccel / Mathf.Max(0.5f, CurrentSpeed));
+                : Mathf.Min(CurrentSpeed * bike.turn / MinTurnRadius, MaxLateralAccel * Mathf.Sqrt(bike.turn) / Mathf.Max(0.5f, CurrentSpeed));
             float yawTarget = SteerInput * yawMax;
 
             // Gentle lane-keeping with the keys released: a real rider follows the road without thinking.
             if (Mathf.Abs(steer) < 0.1f && CurrentSpeed > 2f && !IsDismounted && mapAnchor != null && mapAnchor.ActiveRouteLength > 5f)
             {
-                mapAnchor.EvaluateRoadPosition(transform.position, out _, out _, out _, out _, out Vector3 roadFwd);
+                var gm = CyclawGameManager.Instance;
+                if (gm != null) gm.BindMain();
+                mapAnchor.EvaluateRoadPosition(transform.position, out _, out _, out _, out Vector3 mid, out Vector3 roadFwd);
+                if (gm != null && gm.FreeRide && Vector3.Dot(roadFwd, transform.forward) < 0f) roadFwd = -roadFwd;
                 float off = Vector3.SignedAngle(transform.forward, roadFwd, Vector3.up);
-                if (Mathf.Abs(off) < 32f) yawTarget += Mathf.Clamp(off * Mathf.Deg2Rad * 1.5f, -0.28f, 0.28f);
+                mid -= transform.position; mid.y = 0f;
+                if (Mathf.Abs(off) < 32f && mid.sqrMagnitude < 100f) yawTarget += Mathf.Clamp(off * Mathf.Deg2Rad * 1.5f, -0.28f, 0.28f);
             }
             _yawRate = Mathf.Lerp(_yawRate, yawTarget, 1f - Mathf.Exp(-9f * dt));
             transform.Rotate(0f, _yawRate * Mathf.Rad2Deg * dt, 0f, Space.World);
 
-            // True lean angle for the current turn, reached through a slightly under-damped spring
-            float leanTarget = -Mathf.Atan(CurrentSpeed * _yawRate / Gravity) * Mathf.Rad2Deg * 1.12f;
+            // A city rider barely leans: a hint of the real angle, reached through a soft spring
+            float leanTarget = -Mathf.Atan(CurrentSpeed * _yawRate / Gravity) * Mathf.Rad2Deg * 0.17f;
             _leanVel += ((leanTarget - LeanDeg) * 95f - _leanVel * 13f) * dt;
-            LeanDeg = Mathf.Clamp(LeanDeg + _leanVel * dt, -38f, 38f);
+            LeanDeg = Mathf.Clamp(LeanDeg + _leanVel * dt, -MaxLean, MaxLean);
 
             // --- Movement ---
             Vector3 dir = transform.forward;
@@ -304,7 +313,7 @@ namespace Cyclaw
                 {
                     _bumpCooldown = 0.35f;
                     CyclawAudio.Instance?.PlayThud(into / CrashSpeed);
-                    _leanVel += 60f * Mathf.Sign(LeanDeg + 0.01f);
+                    _leanVel += 25f * Mathf.Sign(LeanDeg + 0.01f);
                 }
                 Vector3 slide = Vector3.ProjectOnPlane(dir, n); slide.y = 0f;
                 float along = slide.magnitude;
@@ -405,7 +414,7 @@ namespace Cyclaw
             rb.angularVelocity = Random.insideUnitSphere * (CurrentSpeed * 1.4f);
             CyclawAudio.Instance?.PlayThud(0.5f);
             CurrentSpeed *= 0.86f;
-            _leanVel += Random.Range(-70f, 70f);
+            _leanVel += Random.Range(-30f, 30f);
         }
 
         private void Crash(float impact, IRoadActor actor, Vector3 normal)
@@ -452,11 +461,12 @@ namespace Cyclaw
             if (_lookTimer > 0f)
             {
                 _lookTimer -= dt;
-                float n = 1f - Mathf.Clamp01(_lookTimer);
-                // Japanese school drill: right, left, then right again
-                _lookYaw = Mathf.Lerp(_lookYaw, n < 0.33f ? 70f : n < 0.70f ? -70f : 45f, 1f - Mathf.Exp(-14f * dt));
+                float n = 1f - Mathf.Clamp01(_lookTimer / LookSeconds);
+                // Japanese school drill: right, left, then right again - slow enough to really see what is there
+                _lookYaw = Mathf.SmoothDamp(_lookYaw, n < 0.34f ? 112f : n < 0.74f ? -112f : 80f, ref _lookVel, 0.24f, 420f, dt);
             }
-            else _lookYaw = Mathf.Lerp(_lookYaw, 0f, 1f - Mathf.Exp(-9f * dt));
+            else _lookYaw = Mathf.SmoothDamp(_lookYaw, 0f, ref _lookVel, 0.22f, 420f, dt);
+            if (_boost > 0f) _boost -= dt;
 
             CyclawAudio.Instance?.SetRideLoop(ControlsEnabled ? CurrentSpeed : 0f, throttle > 0.1f, IsDismounted);
         }
@@ -472,7 +482,7 @@ namespace Cyclaw
         public void TriggerSafetyLook()
         {
             if (_lookTimer > 0f) return;
-            _lookTimer = 1.0f;
+            _lookTimer = LookSeconds;
             LastLookCheckTime = Time.time;
             OnSafetyLookPerformed?.Invoke();
         }
@@ -485,6 +495,11 @@ namespace Cyclaw
             if (++_bellCount >= 4) { _bellCount = 0; OnBellAbused?.Invoke(); }
         }
 
-        public float GetCameraLookPeekYaw() => _lookYaw * 0.5f;
+        public float GetCameraLookPeekYaw() => _lookYaw * 0.82f;
+
+        private float _lookVel, _boost;
+        /// <summary>A snack from the convenience store: a little more power for a while.</summary>
+        public void Snack(float seconds) => _boost = seconds;
+        public float SnackLeft => Mathf.Max(0f, _boost);
     }
 }

@@ -35,11 +35,19 @@ namespace Cyclaw
 
         private ChunkyCharacter _rider;
         private Quaternion _steerRest = Quaternion.identity;
-        private float _crankAngle, _wobble, _mount, _bob;
+        private float _crankAngle, _wobble, _mount, _bob, _stand, _reach;
         private bool _bodyVisible = true, _wasBlinking;
+
+        // The bike from the scene (the first one) and whichever shop bike is being ridden
+        private BikeRig _home, _rig;
+        private int _bike = -1;
 
         private void Awake()
         {
+            _home = gameObject.AddComponent<BikeRig>();
+            _home.root = bikeVisualRoot; _home.frontWheel = frontWheel; _home.backWheel = backWheel; _home.steerPivot = steerPivot; _home.crankPivot = crankPivot;
+            _home.pedalL = pedalL; _home.pedalR = pedalR; _home.seatPoint = seatPoint; _home.gripL = gripL; _home.gripR = gripR; _home.wheelRadius = wheelRadius;
+            _home.headlightSpot = headlightSpot; _home.lens = headlightLensRenderer;
             if (steerPivot != null) _steerRest = steerPivot.localRotation;
             ApplyCharacterAppearance(CyclawSave.GetCurrentCharacter());
         }
@@ -48,15 +56,41 @@ namespace Cyclaw
         public void ApplyCharacterAppearance(CharacterDef ch)
         {
             if (!Application.isPlaying) return;
+            UseBike(CyclawBikes.Selected);
             CharacterLook look = CyclawWardrobe.Look();
             if (_rider == null) _rider = ChunkyCharacter.Create(bikeVisualRoot != null ? bikeVisualRoot.parent : transform, look, "Rider");
             else _rider.Recolour(look);
-            if (frameRenderer != null)
+            int paint = CyclawWardrobe.BikePaint(_bike);
+            if (_bike > 0) _rig.Paint(paint < 0 ? (Color?)null : CyclawPalette.Hex(CyclawWardrobe.Slots[(int)WardrobeSlot.Bike].colours[paint]));
+            else if (frameRenderer != null)
             {
                 Color c = CyclawWardrobe.Colour(WardrobeSlot.Bike);
                 frameRenderer.sharedMaterial = CyclawPalette.GetLitMaterial("BikeFrame_" + ColorUtility.ToHtmlStringRGB(c), c, 0.72f, 0.1f);
             }
             Animate(default, 0.0001f);
+        }
+
+        /// <summary>Try or ride bike i; the rider sits on it at once.</summary>
+        public void UseBike(int i)
+        {
+            if (i == _bike) return;
+            bool lit = headlightSpot != null && headlightSpot.enabled;
+            _bike = i;
+            if (_rig != null && _rig != _home) { _rig.gameObject.SetActive(false); Destroy(_rig.gameObject); }
+            _rig = _home;
+            if (i > 0)
+            {
+                var prefab = Resources.Load<GameObject>("Cyclaw/Bikes/" + CyclawBikes.All[i].id);
+                if (prefab != null) _rig = Instantiate(prefab, _home.root.parent).GetComponent<BikeRig>();
+            }
+            _home.root.gameObject.SetActive(_rig == _home);
+            bikeVisualRoot = _rig.root; frontWheel = _rig.frontWheel; backWheel = _rig.backWheel; steerPivot = _rig.steerPivot; crankPivot = _rig.crankPivot;
+            pedalL = _rig.pedalL; pedalR = _rig.pedalR; seatPoint = _rig.seatPoint; gripL = _rig.gripL; gripR = _rig.gripR; wheelRadius = _rig.wheelRadius;
+            headlightSpot = _rig.headlightSpot; headlightLensRenderer = _rig.lens;
+            _steerRest = steerPivot.localRotation;
+            _stand = 0f;
+            _reach = _rig == _home ? 0f : _rig.ExtraLean;
+            SetHeadlight(lit);
         }
 
         public void Cheer(float seconds) { if (_rider != null) _rider.Happy(seconds); }
@@ -133,13 +167,19 @@ namespace Cyclaw
             pedalL.rotation = crankPivot.parent.rotation;
             pedalR.rotation = crankPivot.parent.rotation;
 
+            // The kickstand folds away while riding
+            if (_rig != null && _rig.kickstand != null)
+            {
+                _stand = Mathf.MoveTowards(_stand, 1f, dt * 3f);
+                _rig.kickstand.localRotation = Quaternion.Euler(Mathf.SmoothStep(0f, _rig.standFold, _stand), 0, 0);
+            }
             _mount = Mathf.MoveTowards(_mount, s.dismounted ? 1f : 0f, dt * 4f);
             Transform rt = _rider.transform;
             if (_mount > 0.5f)
             {
                 rt.localPosition = new Vector3(-Mathf.Lerp(0.1f, 0.52f, (_mount - 0.5f) * 2f), 0f, -0.02f);
                 _rider.PoseWalk(s.speed, dt, true, gripL.position, gripR.position - transform.right * 0.28f);
-                _rider.LookYaw(s.lookYaw);
+                _rider.LookYaw(Mathf.Clamp(s.lookYaw, -78f, 78f));
                 return;
             }
             rt.localPosition = new Vector3(0, _mount * 0.5f, 0);
@@ -148,9 +188,10 @@ namespace Cyclaw
             _bob = Mathf.Lerp(_bob, s.pedaling ? Mathf.Sin(_crankAngle * 2f * Mathf.Deg2Rad) * 0.012f : 0f, 0.3f);
             float effort = s.pedaling ? Mathf.Clamp01(1f - s.speed / 6f) : 0f;
             float lean = (s.braking ? 12f : Mathf.Lerp(17f, 27f, Mathf.Clamp01(s.speed / 8f))) + effort * 7f;
+            if (_rig != null && _rig != _home) lean = Mathf.Max(lean, 14f) + _reach;
             float roll = -s.leanDeg * 0.35f + Mathf.Sin(_wobble * 26f) * 15f * _wobble
                          + (s.pedaling ? Mathf.Sin(_crankAngle * Mathf.Deg2Rad) * 3.5f * (0.4f + effort) : 0f);
-            _rider.PoseRide(seatPoint.position, pedalL.position, pedalR.position, gripL.position, gripR.position, lean, roll, s.lookYaw, _bob, stopped);
+            _rider.PoseRide(seatPoint.position, pedalL.position, pedalR.position, gripL.position, gripR.position, lean, roll, Mathf.Clamp(s.lookYaw, -78f, 78f), _bob, stopped);
 
             if (!s.oneHanded) return;
             Vector3 sh = _rider.ShoulderLocal(s.signal == HandSignal.Left ? -1 : 1);
