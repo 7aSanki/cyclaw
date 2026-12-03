@@ -1,14 +1,20 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.UI;
 
 namespace Cyclaw
 {
     /// <summary>
-    /// Complete stylized Japanese UI & HUD for Cyclaw (サイクロー) built on CyclawPalette + NotoSansJP.
-    /// Uses ScreenSpaceCamera canvas when assigned so screenshots & gameplay always render crisp UI.
+    /// Redesigned Cyclaw UI/UX ("Nintendo x Japanese Road-Sign Pop"):
+    /// - Clean, breathing Title screen with live 3D Koganei showcase & 3 tactile buttons
+    /// - Dedicated scannable Stage Select (crisp white cards, icon pills, zero walls of text)
+    /// - Open-center Garage (live 3D rider preview framed between compact white cards)
+    /// - Minimalist In-Game HUD (75%+ open center viewport, Japanese highway nav sign,
+    ///   circular speedometer dial, GTA traffic cards, live-lighting keycaps, bouncy ticket pop-in)
+    /// - Visual How-to-Play keycap guide modal
     /// </summary>
     public class CyclawUIController : MonoBehaviour
     {
@@ -16,63 +22,103 @@ namespace Cyclaw
         public Font fontRegular;
         public Camera uiCamera;
 
+        // UI Theme Tokens (high-contrast Japanese road-sign palette)
+        private static readonly Color CardWhite = CyclawPalette.Hex("#FAF8F3");
+        private static readonly Color CardSoft = CyclawPalette.Hex("#EEF3FA");
+        private static readonly Color InkTitle = CyclawPalette.Hex("#132038");
+        private static readonly Color InkBody = CyclawPalette.Hex("#475873");
+        private static readonly Color RoadBlue = CyclawPalette.Hex("#1677E8");
+        private static readonly Color RoadBlueDark = CyclawPalette.Hex("#0E54AB");
+        private static readonly Color HudDark = CyclawPalette.Hex("#111B2E", 0.86f);
+        private static readonly Color HudTrack = CyclawPalette.Hex("#26354F");
+        private static readonly Color GoldPop = CyclawPalette.Hex("#FFB71B");
+        private static readonly Color GreenPop = CyclawPalette.Hex("#1FB86A");
+        private static readonly Color RedPop = CyclawPalette.Hex("#E63946");
+        private static readonly Color AmberPop = CyclawPalette.Hex("#F5A623");
+        private static readonly Color KeyIdle = CyclawPalette.Hex("#1A2740", 0.88f);
+        private static readonly Color KeyActive = CyclawPalette.Hex("#1677E8");
+
         private Canvas _canvas;
+
+        // Root screens
         private GameObject _titlePanel;
+        private GameObject _stageSelectPanel;
+        private GameObject _helpModal;
         private GameObject _garagePanel;
         private GameObject _hudPanel;
         private GameObject _pausePanel;
         private GameObject _clearPanel;
         private GameObject _bustedPanel;
 
-        // HUD dynamic fields
-        private Text _hudStageName;
-        private Text _hudDistText;
-        private Image _hudProgressFill;
-        private Text _hudSpText;
-        private Text _hudTimerText;
-        private Text _hudLightText;
-        private Image _hudLightBadge;
-        private Text _hudSpeedText;
-        private Text _hudLaneText;
-        private Image _hudLaneBadge;
-        private Text _hudViolationCountText;
-        private Image _hudViolationBarFill;
+        // Dynamic Title / Stage Select / Garage refs
+        private Text _titleSpBadge;
+        private Text _titleLawBadge;
+        private Text _stageSpBadge;
+        private Transform _stageCardsRow;
+        private Text _garageSpText;
+        private Transform _garageCharList;
+        private Transform _garageUpgradeList;
+
+        // HUD refs
+        private Text _hudNavDest;
+        private Text _hudNavDist;
+        private Image _hudNavFill;
+        private RectTransform _hudNavBikeDot;
+
+        private Text _hudViolationPts;
+        private Text _hudViolationRank;
+        private Image _hudViolationFill;
         private Transform _hudCardSlotRoot;
 
-        // Popups
+        private Text _hudTimerText;
+        private Text _hudSpText;
+        private GameObject _hudLightPill;
+        private Image _hudLightBg;
+        private Text _hudLightText;
+
+        private Image _hudSpeedRing;
+        private Text _hudSpeedNum;
+        private Image _hudLanePill;
+        private Text _hudLaneText;
+
+        // Live-highlighting keycaps on HUD
+        private Image _keyCapE;
+        private Image _keyCapCtrl;
+        private Image _keyCapSpace;
+        private Image _keyCapShift;
+        private Image _keyCapL;
+
+        // Bouncy Popups
         private GameObject _violationPopup;
-        private Image _violationCardBg;
-        private Text _violationTitle;
-        private Text _violationLaw;
-        private Text _violationTsukkomi;
+        private CyclawUIPopAnim _violationPopAnim;
+        private Image _violationTopBar;
+        private Text _violationBadgeTxt;
+        private Text _violationTitleTxt;
+        private Text _violationFineTxt;
+        private Text _violationTsukkomiTxt;
         private float _violationPopupTimer;
 
         private GameObject _safeToast;
+        private CyclawUIPopAnim _safeToastPop;
         private Text _safeToastText;
         private float _safeToastTimer;
 
         private GameObject _phonePopup;
+        private CyclawUIPopAnim _phonePopAnim;
 
-        // Dynamic container parents to rebuild cleanly on refresh
-        private Transform _titleStageList;
-        private Text _titleSpSummary;
-        private Transform _garageCharList;
-        private Transform _garageUpgradeList;
-        private Text _garageSpText;
-        private Text _clearDetailsText;
-        private Text _clearUnlockBanner;
+        // End screens
+        private Text _clearStatsText;
+        private Text _clearUnlockText;
         private Text _bustedReasonText;
         private Text _bustedLogText;
         private string _pendingBustedReason = "";
 
-        private Sprite _whiteSprite;
-
         private void Awake()
         {
-            _whiteSprite = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, Texture2D.whiteTexture.width, Texture2D.whiteTexture.height), new Vector2(0.5f, 0.5f));
+            CyclawUISprites.EnsureInitialized();
             ResolveFonts();
             EnsureEventSystem();
-            BuildCanvasAndPanels();
+            BuildCanvasAndAllScreens();
         }
 
         private void ResolveFonts()
@@ -85,7 +131,7 @@ namespace Cyclaw
 
         private void EnsureEventSystem()
         {
-            if (FindFirstObjectByType<EventSystem>() == null)
+            if (FindAnyObjectByType<EventSystem>() == null)
             {
                 var es = new GameObject("EventSystem");
                 es.AddComponent<EventSystem>();
@@ -93,7 +139,7 @@ namespace Cyclaw
             }
         }
 
-        private void BuildCanvasAndPanels()
+        private void BuildCanvasAndAllScreens()
         {
             var canvasGo = new GameObject("CyclawCanvas");
             canvasGo.transform.SetParent(transform, false);
@@ -103,7 +149,7 @@ namespace Cyclaw
             {
                 _canvas.renderMode = RenderMode.ScreenSpaceCamera;
                 _canvas.worldCamera = uiCamera;
-                _canvas.planeDistance = 0.6f;
+                _canvas.planeDistance = 0.38f;
             }
             else
             {
@@ -117,238 +163,400 @@ namespace Cyclaw
             scaler.matchWidthOrHeight = 0.5f;
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            BuildTitlePanel(canvasGo.transform);
-            BuildGaragePanel(canvasGo.transform);
-            BuildHudPanel(canvasGo.transform);
-            BuildPausePanel(canvasGo.transform);
-            BuildClearPanel(canvasGo.transform);
-            BuildBustedPanel(canvasGo.transform);
+            BuildTitleScreen(canvasGo.transform);
+            BuildStageSelectScreen(canvasGo.transform);
+            BuildGarageScreen(canvasGo.transform);
+            BuildHudScreen(canvasGo.transform);
+            BuildPauseScreen(canvasGo.transform);
+            BuildClearScreen(canvasGo.transform);
+            BuildBustedScreen(canvasGo.transform);
+            BuildHelpModal(canvasGo.transform);
         }
 
-        private void BuildTitlePanel(Transform root)
+        // =========================================================================
+        // 1. CLEAN, BREATHING TITLE SCREEN (Nintendo × Road-Sign Pop!)
+        // =========================================================================
+        private void BuildTitleScreen(Transform root)
         {
-            _titlePanel = MakeFullPanel("TitlePanel", root, CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.72f));
+            _titlePanel = MakeFullContainer("TitlePanel", root);
 
-            // Left Brand Header Card
-            var hero = MakeBox("HeroCard", _titlePanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(64, -56), new Vector2(760, 260), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.92f));
-            MakeBox("BrandStripe", hero.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(14, 0), CyclawPalette.BrandBlue);
-            MakeText("LogoMain", hero.transform, "サイクロー  CYCLAW", 66, TextAnchor.MiddleLeft, CyclawPalette.TextLight, new Vector2(44, -22), new Vector2(680, 96), true);
-            MakeText("LogoSub", hero.transform, "法律厳守自転車シミュレーター  ×  小金井シティ", 26, TextAnchor.MiddleLeft, CyclawPalette.AccentGold, new Vector2(46, -112), new Vector2(680, 44), true);
-            MakeText("LogoDesc", hero.transform, "2026年4月「自転車青切符」対応！ルールを守って安全ポイント(SP)を稼ぎ、\n能力強化＆キャラクター解放で小金井の難コースを完全走破しよう！", 20, TextAnchor.UpperLeft, CyclawPalette.TextMuted, new Vector2(46, -162), new Vector2(690, 80), false);
+            // Subtle smooth gradient left-side scrim (no hard seam — keeps 3D Koganei bright & open!)
+            var leftGlow = MakeRect("LeftScrim", _titlePanel.transform, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0), new Vector2(880, 0));
+            var lgImg = leftGlow.AddComponent<Image>();
+            lgImg.sprite = CyclawUISprites.HorizontalFade;
+            lgImg.color = CyclawPalette.Hex("#0D182B", 0.52f);
 
-            // Top-Right SP & Law Completion Badge
-            var topRight = MakeBox("TopSummary", _titlePanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-64, -56), new Vector2(460, 108), CyclawPalette.WithAlpha(CyclawPalette.PanelCard, 0.95f));
-            _titleSpSummary = MakeText("SpSummary", topRight.transform, "安全ポイント: 0 SP\n体験した交通ルール: 0/11", 22, TextAnchor.MiddleLeft, CyclawPalette.TextLight, new Vector2(24, -12), new Vector2(410, 84), true);
+            // Top-Right floating compact status pills (SP + Law %)
+            var spPill = MakeRoundedCard("SpPill", _titlePanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-48, -42), new Vector2(210, 56), CardWhite, CyclawUISprites.Pill, true);
+            _titleSpBadge = MakeCenteredText("SpTxt", spPill.transform, "★ 80 SP", 24, InkTitle, true);
 
-            // Stage Selection Row (4 progressive stages!)
-            var stageBg = MakeBox("StagePanel", _titlePanel.transform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(64, 150), new Vector2(-128, 430), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.88f));
-            MakeText("StageHeader", stageBg.transform, "コース選択（学校の近くから段階的にレベルアップ！）", 26, TextAnchor.MiddleLeft, CyclawPalette.BrandCream, new Vector2(28, -18), new Vector2(900, 46), true);
+            var lawPill = MakeRoundedCard("LawPill", _titlePanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-276, -42), new Vector2(240, 56), HudDark, CyclawUISprites.Pill, true);
+            _titleLawBadge = MakeCenteredText("LawTxt", lawPill.transform, "ルール図鑑 0/11", 20, CardWhite, true);
 
-            var listGo = new GameObject("StageList");
-            listGo.transform.SetParent(stageBg.transform, false);
-            var rt = listGo.AddComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0, 0);
-            rt.anchorMax = new Vector2(1, 1);
-            rt.offsetMin = new Vector2(24, 24);
-            rt.offsetMax = new Vector2(-24, -74);
-            var hlg = listGo.AddComponent<HorizontalLayoutGroup>();
-            hlg.spacing = 20;
+            // Left Road-Sign Emblem Card
+            var sign = MakeRoundedCard("RoadSignLogo", _titlePanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(88, -110), new Vector2(560, 236), RoadBlue, CyclawUISprites.RoundedCard, true);
+            AddRoadSignOutline(sign.transform, CardWhite, 10f);
+
+            var tagPill = MakeRoundedCard("TagPill", sign.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(36, -32), new Vector2(180, 38), CardWhite, CyclawUISprites.Pill, false);
+            MakeCenteredText("TagTxt", tagPill.transform, "CYCLAW", 20, RoadBlue, true);
+
+            MakeText("MainJp", sign.transform, "サイクロー", 78, TextAnchor.MiddleLeft, CardWhite, new Vector2(36, -74), new Vector2(490, 96), true, shadow: true);
+            MakeText("SubJp", sign.transform, "小金井・自転車ルール体験シミュレーター", 21, TextAnchor.MiddleLeft, CyclawPalette.Hex("#DCEBFF"), new Vector2(38, -172), new Vector2(490, 36), true);
+
+            // 3 Large Tactile Menu Buttons (Zero friction!)
+            MakeTactileButton("BtnPlay", _titlePanel.transform, "▶   コースを選んで走る", new Vector2(0, 1), new Vector2(0, 1),
+                new Vector2(88, -410), new Vector2(460, 86), RoadBlue, RoadBlueDark, CardWhite, 28, () => OpenStageSelect());
+
+            MakeTactileButton("BtnGarage", _titlePanel.transform, "★   ガレージ（キャラ＆強化）", new Vector2(0, 1), new Vector2(0, 1),
+                new Vector2(88, -518), new Vector2(460, 76), GoldPop, CyclawPalette.Hex("#C78400"), InkTitle, 24, () => CyclawGameManager.Instance.OpenGarage());
+
+            MakeTactileButton("BtnHelp", _titlePanel.transform, "？   操作・ルールガイド", new Vector2(0, 1), new Vector2(0, 1),
+                new Vector2(88, -616), new Vector2(460, 68), CardWhite, CyclawPalette.Hex("#C7D2E0"), InkTitle, 22, () => SetHelpVisible(true));
+
+            // Clean minimal footer pill
+            var foot = MakeRoundedCard("FooterHint", _titlePanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(88, 52), new Vector2(460, 48), HudDark, CyclawUISprites.Pill, false);
+            MakeCenteredText("FootTxt", foot.transform, "2026年 自転車青切符ルール対応", 18, CyclawPalette.Hex("#DCEBFF"), true);
+        }
+
+        // =========================================================================
+        // 2. DEDICATED SCANNABLE STAGE SELECT SCREEN (Zero Walls of Text!)
+        // =========================================================================
+        private void BuildStageSelectScreen(Transform root)
+        {
+            _stageSelectPanel = MakeFullContainer("StageSelectPanel", root);
+            _stageSelectPanel.AddComponent<Image>().color = CyclawPalette.Hex("#0E1A2E", 0.72f);
+
+            // Top Header Bar
+            var header = MakeRoundedCard("StageHeader", _stageSelectPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -44), new Vector2(1720, 88), CardWhite, CyclawUISprites.RoundedCard, true);
+            MakeTactileButton("BtnBack", header.transform, "← 戻る", new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(148, 56), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 20, () => CloseStageSelect());
+            MakeText("HdrTitle", header.transform, "コース選択", 34, TextAnchor.MiddleLeft, InkTitle, new Vector2(194, -14), new Vector2(400, 60), true);
+            MakeText("HdrSub", header.transform, "学校周辺からスタートし、クリアで新ギミック解放！", 20, TextAnchor.MiddleLeft, InkBody, new Vector2(400, -14), new Vector2(720, 60), false);
+
+            var spBadge = MakeRoundedCard("StageSp", header.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-24, 0), new Vector2(200, 52), GoldPop, CyclawUISprites.Pill, false);
+            _stageSpBadge = MakeCenteredText("SpVal", spBadge.transform, "★ 80 SP", 22, InkTitle, true);
+
+            // 4 Crisp Rounded White Stage Cards
+            var rowGo = MakeRect("StageCardsRow", _stageSelectPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -28), new Vector2(1720, 660));
+            var hlg = rowGo.AddComponent<HorizontalLayoutGroup>();
+            hlg.spacing = 28;
             hlg.childControlWidth = true;
             hlg.childControlHeight = true;
             hlg.childForceExpandWidth = true;
             hlg.childForceExpandHeight = true;
-            _titleStageList = listGo.transform;
+            _stageCardsRow = rowGo.transform;
 
-            // Bottom Action Bar (Garage / Start)
-            var bottomBar = MakeBox("BottomBar", _titlePanel.transform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(64, 42), new Vector2(-128, 86), CyclawPalette.WithAlpha(CyclawPalette.PanelCard, 0.94f));
-            MakeButton("BtnGarage", bottomBar.transform, "キャラ選択 & 能力強化ガレージ", new Vector2(24, -14), new Vector2(440, 58), CyclawPalette.AccentGold, CyclawPalette.InkDark, () => CyclawGameManager.Instance.OpenGarage());
-            MakeButton("BtnQuickPlay", bottomBar.transform, "STAGE 1 をすぐ走る ▶", new Vector2(488, -14), new Vector2(360, 58), CyclawPalette.BrandBlue, CyclawPalette.TextLight, () => CyclawGameManager.Instance.StartStage(0));
-            MakeText("ControlsQuick", bottomBar.transform, "操作: W漕ぐ / Sブレーキ / A・D曲がる / E左右確認 / Ctrl徐行 / Spaceベル / Shift降車 / Lライト", 18, TextAnchor.MiddleRight, CyclawPalette.TextMuted, new Vector2(860, -14), new Vector2(900, 58), false);
+            _stageSelectPanel.SetActive(false);
         }
 
-        private void BuildGaragePanel(Transform root)
+        // =========================================================================
+        // 3. OPEN-CENTER GARAGE (Live 3D Bike & Rider Framed Clearly in the Middle!)
+        // =========================================================================
+        private void BuildGarageScreen(Transform root)
         {
-            _garagePanel = MakeFullPanel("GaragePanel", root, CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.78f));
+            _garagePanel = MakeFullContainer("GaragePanel", root);
 
-            var header = MakeBox("GarageHeader", _garagePanel.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(56, -40), new Vector2(-112, 86), CyclawPalette.PanelCard);
-            MakeText("Title", header.transform, "サイクルガレージ：キャラ選択 ＆ インクリメンタル能力強化", 30, TextAnchor.MiddleLeft, CyclawPalette.TextLight, new Vector2(28, -16), new Vector2(980, 54), true);
-            _garageSpText = MakeText("SpVal", header.transform, "所持 SP: 80", 28, TextAnchor.MiddleRight, CyclawPalette.AccentGold, new Vector2(1020, -16), new Vector2(360, 54), true);
-            MakeButton("BtnBack", header.transform, "タイトルへ戻る", new Vector2(1420, -14), new Vector2(260, 58), CyclawPalette.BrandBlue, CyclawPalette.TextLight, () => CyclawGameManager.Instance.ReturnToTitle());
+            // Top floating white pill header
+            var header = MakeRoundedCard("GarageHdr", _garagePanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -36), new Vector2(1760, 82), CardWhite, CyclawUISprites.RoundedCard, true);
+            MakeTactileButton("BtnBack", header.transform, "← タイトル", new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(18, 0), new Vector2(168, 52), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 20, () => CyclawGameManager.Instance.ReturnToTitle());
+            MakeText("GTit", header.transform, "サイクルガレージ", 32, TextAnchor.MiddleLeft, InkTitle, new Vector2(210, -12), new Vector2(460, 58), true);
+            MakeText("GHint", header.transform, "中央で3Dプレビュー確認", 19, TextAnchor.MiddleLeft, InkBody, new Vector2(540, -12), new Vector2(360, 58), false);
 
-            // Left Column: Characters
-            var leftCol = MakeAnchoredRect("CharCol", _garagePanel.transform, new Vector2(0, 0), new Vector2(0, 1), new Vector2(56, 44), new Vector2(776, -152), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.92f));
-            MakeText("CharHdr", leftCol.transform, "ライダー選択（3Dプレビュー反映）", 24, TextAnchor.MiddleLeft, CyclawPalette.BrandCream, new Vector2(24, -16), new Vector2(640, 42), true);
-            var charList = new GameObject("CharList");
-            charList.transform.SetParent(leftCol.transform, false);
-            var crt = charList.AddComponent<RectTransform>();
-            crt.anchorMin = Vector2.zero; crt.anchorMax = Vector2.one;
-            crt.offsetMin = new Vector2(20, 20); crt.offsetMax = new Vector2(-20, -68);
-            var cvlg = charList.AddComponent<VerticalLayoutGroup>();
+            var spChip = MakeRoundedCard("GSpChip", header.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-24, 0), new Vector2(220, 52), GoldPop, CyclawUISprites.Pill, false);
+            _garageSpText = MakeCenteredText("GSpTxt", spChip.transform, "★ 80 SP", 24, InkTitle, true);
+
+            // Left Card: Character Select (Width 540px -> leaves huge open center for 3D bike!)
+            var leftCard = MakeRoundedCard("CharCard", _garagePanel.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(56, -42), new Vector2(540, 840), CardWhite, CyclawUISprites.RoundedCard, true);
+            var lTop = MakeRoundedCard("LTop", leftCard.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -16), new Vector2(504, 52), RoadBlue, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("LTxt", lTop.transform, "ライダー選択", 22, CardWhite, true);
+
+            var cList = MakeRect("CharList", leftCard.transform, Vector2.zero, Vector2.one, new Vector2(20, 20), new Vector2(-20, -82));
+            var cvlg = cList.AddComponent<VerticalLayoutGroup>();
             cvlg.spacing = 14; cvlg.childControlWidth = true; cvlg.childControlHeight = true; cvlg.childForceExpandHeight = true;
-            _garageCharList = charList.transform;
+            _garageCharList = cList.transform;
 
-            // Right Column: Incremental Upgrades
-            var rightCol = MakeAnchoredRect("UpgradeCol", _garagePanel.transform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-836, 44), new Vector2(-56, -152), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.92f));
-            MakeText("UpgHdr", rightCol.transform, "能力レベルアップ（脚力・ブレーキ・視野・片手運転・法令免許）", 24, TextAnchor.MiddleLeft, CyclawPalette.AccentGold, new Vector2(24, -16), new Vector2(730, 42), true);
-            var upgList = new GameObject("UpgList");
-            upgList.transform.SetParent(rightCol.transform, false);
-            var urt = upgList.AddComponent<RectTransform>();
-            urt.anchorMin = Vector2.zero; urt.anchorMax = Vector2.one;
-            urt.offsetMin = new Vector2(20, 20); urt.offsetMax = new Vector2(-20, -68);
-            var uvlg = upgList.AddComponent<VerticalLayoutGroup>();
+            // Right Card: Incremental Upgrades (Width 580px)
+            var rightCard = MakeRoundedCard("UpgCard", _garagePanel.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-56, -42), new Vector2(580, 840), CardWhite, CyclawUISprites.RoundedCard, true);
+            var rTop = MakeRoundedCard("RTop", rightCard.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -16), new Vector2(544, 52), GoldPop, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("RTxt", rTop.transform, "能力レベルアップ", 22, InkTitle, true);
+
+            var uList = MakeRect("UpgList", rightCard.transform, Vector2.zero, Vector2.one, new Vector2(20, 20), new Vector2(-20, -82));
+            var uvlg = uList.AddComponent<VerticalLayoutGroup>();
             uvlg.spacing = 12; uvlg.childControlWidth = true; uvlg.childControlHeight = true; uvlg.childForceExpandHeight = true;
-            _garageUpgradeList = upgList.transform;
+            _garageUpgradeList = uList.transform;
         }
 
-        private void BuildHudPanel(Transform root)
+        // =========================================================================
+        // 4. MINIMALIST HIGH-CLARITY IN-GAME HUD (75%+ Open Center Viewport!)
+        // =========================================================================
+        private void BuildHudScreen(Transform root)
         {
-            _hudPanel = MakeFullPanel("HudPanel", root, new Color(0, 0, 0, 0));
+            _hudPanel = MakeFullContainer("HudPanel", root);
 
-            // 1) Top-Left: GTA-Style Violation Card & Gauge Box
-            var vBox = MakeBox("ViolationBox", _hudPanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(32, -28), new Vector2(420, 148), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.88f));
-            MakeText("VLbl", vBox.transform, "違反カード＆罰則ゲージ（青切符システム）", 17, TextAnchor.MiddleLeft, CyclawPalette.TextMuted, new Vector2(18, -10), new Vector2(380, 26), true);
-            _hudViolationCountText = MakeText("VCnt", vBox.transform, "違反ポイント: 0 / 6 pt（模範ライダー）", 22, TextAnchor.MiddleLeft, CyclawPalette.SafeGreen, new Vector2(18, -38), new Vector2(385, 32), true);
+            // --- TOP-LEFT: Compact GTA Traffic Card Gauge ---
+            var vCard = MakeRoundedCard("ViolationHud", _hudPanel.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(36, -32), new Vector2(340, 122), HudDark, CyclawUISprites.RoundedCard, true);
+            _hudViolationPts = MakeText("VPts", vCard.transform, "違反 0 / 6", 24, TextAnchor.MiddleLeft, CardWhite, new Vector2(20, -12), new Vector2(170, 34), true);
+            _hudViolationRank = MakeText("VRank", vCard.transform, "優良", 20, TextAnchor.MiddleRight, GreenPop, new Vector2(190, -12), new Vector2(130, 34), true);
 
-            var barBg = MakeBox("VBarBg", vBox.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(18, -76), new Vector2(384, 18), CyclawPalette.InkDark);
-            var barFillGo = MakeBox("VBarFill", barBg.transform, new Vector2(0, 0), new Vector2(1, 1), Vector2.zero, Vector2.zero, CyclawPalette.BrandBlue);
-            _hudViolationBarFill = barFillGo.GetComponent<Image>();
-            _hudViolationBarFill.sprite = _whiteSprite;
-            _hudViolationBarFill.type = Image.Type.Filled;
-            _hudViolationBarFill.fillMethod = Image.FillMethod.Horizontal;
-            _hudViolationBarFill.fillAmount = 0f;
+            var vBarBg = MakeRoundedCard("VBarBg", vCard.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -52), new Vector2(300, 14), HudTrack, CyclawUISprites.Pill, false);
+            vBarBg.AddComponent<Mask>().showMaskGraphic = true;
+            var vBarFill = MakeRoundedCard("VBarFill", vBarBg.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, GreenPop, CyclawUISprites.WhiteSolid, false);
+            _hudViolationFill = vBarFill.GetComponent<Image>();
+            _hudViolationFill.type = Image.Type.Filled;
+            _hudViolationFill.fillMethod = Image.FillMethod.Horizontal;
+            _hudViolationFill.fillAmount = 0f;
 
-            var cardRow = new GameObject("CardSlots");
-            cardRow.transform.SetParent(vBox.transform, false);
-            var crRt = cardRow.AddComponent<RectTransform>();
-            crRt.anchorMin = new Vector2(0, 1); crRt.anchorMax = new Vector2(0, 1);
-            crRt.pivot = new Vector2(0, 1);
-            crRt.anchoredPosition = new Vector2(18, -102);
-            crRt.sizeDelta = new Vector2(384, 34);
-            var crHlg = cardRow.AddComponent<HorizontalLayoutGroup>();
-            crHlg.spacing = 8; crHlg.childControlWidth = false; crHlg.childControlHeight = true;
-            _hudCardSlotRoot = cardRow.transform;
+            var slotsGo = MakeRect("CardSlots", vCard.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -76), new Vector2(300, 32));
+            var sRt = slotsGo.GetComponent<RectTransform>();
+            sRt.pivot = new Vector2(0, 1);
+            var sHlg = slotsGo.AddComponent<HorizontalLayoutGroup>();
+            sHlg.spacing = 8; sHlg.childControlWidth = false; sHlg.childControlHeight = true; sHlg.childForceExpandWidth = false;
+            _hudCardSlotRoot = slotsGo.transform;
 
-            // 2) Top-Center: Destination Navigator
-            var navBox = MakeBox("NavBox", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(560, 102), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.88f));
-            _hudStageName = MakeText("NavStage", navBox.transform, "STAGE 1：ご近所デビュー", 21, TextAnchor.MiddleCenter, CyclawPalette.BrandCream, new Vector2(10, -8), new Vector2(540, 32), true);
-            _hudDistText = MakeText("NavDist", navBox.transform, "目的地：丸源ラーメン小金井店   残り 320m", 22, TextAnchor.MiddleCenter, CyclawPalette.AccentGold, new Vector2(10, -40), new Vector2(540, 32), true);
-            var pBg = MakeBox("ProgBg", navBox.transform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -76), new Vector2(512, 14), CyclawPalette.InkDark);
-            var pFill = MakeBox("ProgFill", pBg.transform, new Vector2(0, 0), new Vector2(1, 1), Vector2.zero, Vector2.zero, CyclawPalette.SafeGreen);
-            _hudProgressFill = pFill.GetComponent<Image>();
-            _hudProgressFill.sprite = _whiteSprite;
-            _hudProgressFill.type = Image.Type.Filled;
-            _hudProgressFill.fillMethod = Image.FillMethod.Horizontal;
-            _hudProgressFill.fillAmount = 0f;
+            // --- TOP-CENTER: Authentic Japanese Blue Highway Sign Nav Pill ---
+            var navSign = MakeRoundedCard("NavRoadSign", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -32), new Vector2(480, 92), RoadBlue, CyclawUISprites.RoundedCard, true);
+            AddRoadSignOutline(navSign.transform, CardWhite, 5f);
+            _hudNavDest = MakeText("NavDest", navSign.transform, "丸源ラーメン小金井店", 22, TextAnchor.MiddleLeft, CardWhite, new Vector2(24, -12), new Vector2(300, 34), true);
+            _hudNavDist = MakeText("NavDist", navSign.transform, "320 m", 28, TextAnchor.MiddleRight, GoldPop, new Vector2(320, -10), new Vector2(136, 38), true);
 
-            // 3) Top-Right: SP, Timer & Headlight Status
-            var infoBox = MakeBox("InfoBox", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-32, -28), new Vector2(360, 134), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.88f));
-            _hudSpText = MakeText("HudSp", infoBox.transform, "安全ポイント: 80 SP", 22, TextAnchor.MiddleRight, CyclawPalette.AccentGold, new Vector2(16, -10), new Vector2(328, 34), true);
-            _hudTimerText = MakeText("HudTime", infoBox.transform, "残り時間: 110秒", 20, TextAnchor.MiddleRight, CyclawPalette.TextLight, new Vector2(16, -46), new Vector2(328, 30), true);
-            var lightPill = MakeBox("LightPill", infoBox.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-16, -84), new Vector2(328, 38), CyclawPalette.PanelCard);
-            _hudLightBadge = lightPill.GetComponent<Image>();
-            _hudLightText = MakeText("LightTxt", lightPill.transform, "[L] ライト: OFF", 19, TextAnchor.MiddleCenter, CyclawPalette.TextLight, Vector2.zero, new Vector2(328, 38), true);
+            var nTrack = MakeRoundedCard("NavTrack", navSign.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 16), new Vector2(432, 12), RoadBlueDark, CyclawUISprites.Pill, false);
+            var nMask = MakeRoundedCard("NavMask", nTrack.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, RoadBlueDark, CyclawUISprites.Pill, false);
+            nMask.AddComponent<Mask>().showMaskGraphic = false;
+            var nFill = MakeRoundedCard("NavFill", nMask.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, GoldPop, CyclawUISprites.WhiteSolid, false);
+            _hudNavFill = nFill.GetComponent<Image>();
+            _hudNavFill.type = Image.Type.Filled;
+            _hudNavFill.fillMethod = Image.FillMethod.Horizontal;
+            _hudNavFill.fillAmount = 0f;
 
-            // 4) Bottom-Left: Keybind Guide
-            var keysBox = MakeBox("KeysBox", _hudPanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(32, 26), new Vector2(880, 62), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.84f));
-            MakeText("KeysTxt", keysBox.transform, "[W]漕ぐ  [S]ブレーキ  [A/D]ハンドル  [E]左右確認  [Ctrl]徐行  [Space]ベル  [Shift]降車  [L]ライト  [Q]片手  [R]リトライ", 17, TextAnchor.MiddleLeft, CyclawPalette.TextLight, new Vector2(18, -6), new Vector2(850, 50), true);
+            var bikeDot = MakeRoundedCard("BikeDot", nTrack.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), Vector2.zero, new Vector2(20, 20), CardWhite, CyclawUISprites.CircleFill, false);
+            _hudNavBikeDot = bikeDot.GetComponent<RectTransform>();
 
-            // 5) Bottom-Right: Speedometer + Lane Status Badge
-            var speedBox = MakeBox("SpeedBox", _hudPanel.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-32, 26), new Vector2(350, 136), CyclawPalette.WithAlpha(CyclawPalette.PanelBg, 0.90f));
-            _hudSpeedText = MakeText("SpeedVal", speedBox.transform, "0 km/h", 46, TextAnchor.MiddleRight, CyclawPalette.TextLight, new Vector2(18, -10), new Vector2(314, 66), true);
-            var lanePill = MakeBox("LanePill", speedBox.transform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(16, 14), new Vector2(-32, 42), CyclawPalette.SafeGreen);
-            _hudLaneBadge = lanePill.GetComponent<Image>();
-            _hudLaneText = MakeText("LaneTxt", lanePill.transform, "左側通行 OK", 20, TextAnchor.MiddleCenter, CyclawPalette.InkDark, Vector2.zero, new Vector2(318, 42), true);
+            // --- TOP-RIGHT: Sleek Time & SP Pills + Smart Light Pill ---
+            var timePill = MakeRoundedCard("TimePill", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -32), new Vector2(174, 52), HudDark, CyclawUISprites.Pill, true);
+            _hudTimerText = MakeCenteredText("TimeTxt", timePill.transform, "残り 1:50", 21, CardWhite, true);
 
-            // 6) Center-Right: Law Comedy Violation Ticket Pop-In!
-            _violationPopup = MakeBox("ViolationPopup", _hudPanel.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-36, 40), new Vector2(600, 224), CyclawPalette.BlueTicket);
-            _violationCardBg = _violationPopup.GetComponent<Image>();
-            var inner = MakeBox("TicketInner", _violationPopup.transform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(8, 8), new Vector2(-16, -16), CyclawPalette.PanelBg);
-            _violationTitle = MakeText("VTitle", inner.transform, "【青切符】信号無視  +3pt", 23, TextAnchor.MiddleLeft, CyclawPalette.DangerRed, new Vector2(20, -14), new Vector2(544, 42), true);
-            _violationLaw = MakeText("VLaw", inner.transform, "道路交通法 第7条（反則金目安：6,000円）", 18, TextAnchor.MiddleLeft, CyclawPalette.AccentGold, new Vector2(20, -64), new Vector2(544, 30), true);
-            _violationTsukkomi = MakeText("VTsukkomi", inner.transform, "赤は止まれって幼稚園から習ったでしょ！", 20, TextAnchor.UpperLeft, CyclawPalette.TextLight, new Vector2(20, -104), new Vector2(544, 92), false);
+            var spPill = MakeRoundedCard("SpHudPill", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-222, -32), new Vector2(168, 52), GoldPop, CyclawUISprites.Pill, true);
+            _hudSpText = MakeCenteredText("SpHudTxt", spPill.transform, "★ 80 SP", 22, InkTitle, true);
+
+            _hudLightPill = MakeRoundedCard("LightHudPill", _hudPanel.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-36, -96), new Vector2(236, 44), HudDark, CyclawUISprites.Pill, true);
+            _hudLightBg = _hudLightPill.GetComponent<Image>();
+            _hudLightText = MakeCenteredText("LightHudTxt", _hudLightPill.transform, "[L] ライト OFF", 18, CardWhite, true);
+
+            // --- BOTTOM-RIGHT: Crisp Circular Speedometer Dial + Lane Sign Pill ---
+            var dialBg = MakeRoundedCard("SpeedDial", _hudPanel.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-42, 86), new Vector2(154, 154), HudDark, CyclawUISprites.CircleFill, true);
+            var ringTrack = MakeRoundedCard("RingTrack", dialBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(142, 142), HudTrack, CyclawUISprites.CircleRing, false);
+            var ringFill = MakeRoundedCard("RingFill", dialBg.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(142, 142), RoadBlue, CyclawUISprites.CircleRing, false);
+            _hudSpeedRing = ringFill.GetComponent<Image>();
+            _hudSpeedRing.type = Image.Type.Filled;
+            _hudSpeedRing.fillMethod = Image.FillMethod.Radial360;
+            _hudSpeedRing.fillOrigin = (int)Image.Origin360.Bottom;
+            _hudSpeedRing.fillClockwise = true;
+            _hudSpeedRing.fillAmount = 0f;
+
+            _hudSpeedNum = MakeText("SpdNum", dialBg.transform, "0", 52, TextAnchor.MiddleCenter, CardWhite, new Vector2(0, -28), new Vector2(154, 68), true);
+            MakeText("SpdUnit", dialBg.transform, "km/h", 17, TextAnchor.MiddleCenter, CyclawPalette.Hex("#A8BEDB"), new Vector2(0, -94), new Vector2(154, 28), true);
+
+            var laneChip = MakeRoundedCard("LaneChip", _hudPanel.transform, new Vector2(1, 0), new Vector2(1, 0), new Vector2(-36, 30), new Vector2(210, 44), GreenPop, CyclawUISprites.Pill, true);
+            _hudLanePill = laneChip.GetComponent<Image>();
+            _hudLaneText = MakeCenteredText("LaneTxt", laneChip.transform, "左側 OK", 19, InkTitle, true);
+
+            // --- BOTTOM-LEFT: Compact Live-Highlighting Physical Keycap Strip ---
+            var keyRow = MakeRect("KeyCapStrip", _hudPanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(36, 30), new Vector2(680, 48));
+            keyRow.GetComponent<RectTransform>().pivot = new Vector2(0, 0);
+            var kHlg = keyRow.AddComponent<HorizontalLayoutGroup>();
+            kHlg.spacing = 10; kHlg.childControlWidth = false; kHlg.childControlHeight = true;
+
+            _keyCapE = MakeHudKeyCap(keyRow.transform, "E", "左右確認", 124);
+            _keyCapCtrl = MakeHudKeyCap(keyRow.transform, "Ctrl", "徐行", 108);
+            _keyCapSpace = MakeHudKeyCap(keyRow.transform, "Space", "ベル", 122);
+            _keyCapShift = MakeHudKeyCap(keyRow.transform, "Shift", "降車", 112);
+            _keyCapL = MakeHudKeyCap(keyRow.transform, "L", "ライト", 104);
+
+            // --- CENTER-RIGHT: Bouncy Japanese Blue/Red Ticket Pop-In! ---
+            _violationPopup = MakeRoundedCard("TicketPopup", _hudPanel.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-36, 36), new Vector2(460, 210), CardWhite, CyclawUISprites.RoundedCard, true);
+            _violationPopAnim = _violationPopup.AddComponent<CyclawUIPopAnim>();
+
+            var topBand = MakeRoundedCard("TopBand", _violationPopup.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(440, 46), RoadBlue, CyclawUISprites.RoundedSmall, false);
+            _violationTopBar = topBand.GetComponent<Image>();
+            _violationBadgeTxt = MakeText("BadgeTxt", topBand.transform, "青切符  +2pt", 20, TextAnchor.MiddleLeft, CardWhite, new Vector2(16, -4), new Vector2(220, 38), true);
+            _violationFineTxt = MakeText("FineTxt", topBand.transform, "反則金目安 ¥5,000", 16, TextAnchor.MiddleRight, CardWhite, new Vector2(210, -4), new Vector2(214, 38), true);
+
+            _violationTitleTxt = MakeText("VTitle", _violationPopup.transform, "信号無視", 28, TextAnchor.MiddleLeft, InkTitle, new Vector2(22, -66), new Vector2(416, 42), true);
+            _violationTsukkomiTxt = MakeText("VTsukkomi", _violationPopup.transform, "赤は止まれ！青まで待とう！", 19, TextAnchor.UpperLeft, InkBody, new Vector2(22, -114), new Vector2(416, 82), false);
             _violationPopup.SetActive(false);
 
-            // 7) Safe Bonus / Hint Toast (Top Center Below Nav)
-            _safeToast = MakeBox("SafeToast", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -142), new Vector2(680, 56), CyclawPalette.WithAlpha(CyclawPalette.SafeGreen, 0.94f));
-            _safeToastText = MakeText("ToastTxt", _safeToast.transform, "+30 SP 安全確認 OK!", 22, TextAnchor.MiddleCenter, CyclawPalette.InkDark, Vector2.zero, new Vector2(660, 56), true);
+            // --- SAFE ACTION BOUNCY PILL TOAST ---
+            _safeToast = MakeRoundedCard("SafeToast", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -138), new Vector2(540, 50), GreenPop, CyclawUISprites.Pill, true);
+            _safeToastPop = _safeToast.AddComponent<CyclawUIPopAnim>();
+            _safeToastText = MakeCenteredText("SafeTxt", _safeToast.transform, "+30 SP  安全確認 OK!", 20, InkTitle, true);
             _safeToast.SetActive(false);
 
-            // 8) Phone Distraction Temptation Popup (Stages 2–4)
-            _phonePopup = MakeBox("PhonePopup", _hudPanel.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(36, -30), new Vector2(360, 175), CyclawPalette.PanelCard);
-            MakeBox("PhoneTop", _phonePopup.transform, new Vector2(0, 1), new Vector2(1, 1), Vector2.zero, new Vector2(0, 36), CyclawPalette.CautionYellow);
-            MakeText("PhoneHdr", _phonePopup.transform, "📱 ゼミLINEから新着通知！", 20, TextAnchor.MiddleCenter, CyclawPalette.InkDark, Vector2.zero, new Vector2(360, 36), true);
-            MakeText("PhoneBody", _phonePopup.transform, "「今どこ？マック着いた？」\n※走行中に[F]で開くと『ながらスマホ』青切符！\n止まってから[F]か、無視して走ろう！", 17, TextAnchor.UpperLeft, CyclawPalette.TextLight, new Vector2(16, -46), new Vector2(328, 114), false);
+            // --- PHONE TEMPTATION POPUP (Stages 2–4) ---
+            _phonePopup = MakeRoundedCard("PhonePopup", _hudPanel.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(36, -10), new Vector2(340, 162), CardWhite, CyclawUISprites.RoundedCard, true);
+            _phonePopAnim = _phonePopup.AddComponent<CyclawUIPopAnim>();
+            var pBar = MakeRoundedCard("PBar", _phonePopup.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(320, 38), AmberPop, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("PHdr", pBar.transform, "スマホ新着通知！", 18, InkTitle, true);
+            MakeText("PBody", _phonePopup.transform, "「今どこ？マック着いた？」\n止まって [F] で安全確認\n走行中に開くと『ながらスマホ』！", 17, TextAnchor.UpperLeft, InkBody, new Vector2(20, -56), new Vector2(300, 96), false);
             _phonePopup.SetActive(false);
         }
 
-        private void BuildPausePanel(Transform root)
+        // =========================================================================
+        // 5. PAUSE / STAGE CLEAR / BUSTED / HOW-TO-PLAY MODALS
+        // =========================================================================
+        private void BuildPauseScreen(Transform root)
         {
-            _pausePanel = MakeFullPanel("PausePanel", root, CyclawPalette.WithAlpha(CyclawPalette.InkDark, 0.78f));
-            var card = MakeBox("PauseCard", _pausePanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(520, 360), CyclawPalette.PanelBg);
-            MakeText("PTit", card.transform, "一時停止（PAUSE）", 38, TextAnchor.MiddleCenter, CyclawPalette.TextLight, new Vector2(0, -28), new Vector2(520, 56), true);
-            MakeButton("PResume", card.transform, "走行を再開する (ESC)", new Vector2(80, -110), new Vector2(360, 58), CyclawPalette.SafeGreen, CyclawPalette.InkDark, () => CyclawGameManager.Instance.SetState(GameState.Playing));
-            MakeButton("PRetry", card.transform, "コースをやり直す (R)", new Vector2(80, -184), new Vector2(360, 58), CyclawPalette.BrandBlue, CyclawPalette.TextLight, () => CyclawGameManager.Instance.StartStage(CyclawGameManager.Instance.CurrentStageIndex));
-            MakeButton("PTitle", card.transform, "タイトルへ戻る", new Vector2(80, -258), new Vector2(360, 58), CyclawPalette.PanelCard, CyclawPalette.TextLight, () => CyclawGameManager.Instance.ReturnToTitle());
+            _pausePanel = MakeFullContainer("PausePanel", root);
+            _pausePanel.AddComponent<Image>().color = CyclawPalette.Hex("#0D182B", 0.68f);
+
+            var card = MakeRoundedCard("PauseCard", _pausePanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(480, 400), CardWhite, CyclawUISprites.RoundedCard, true);
+            MakeText("PTit", card.transform, "一時停止", 36, TextAnchor.MiddleCenter, InkTitle, new Vector2(0, -28), new Vector2(480, 52), true);
+
+            MakeTactileButton("PResume", card.transform, "▶  走行を再開 (ESC)", new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -108), new Vector2(360, 66), GreenPop, CyclawPalette.Hex("#14854B"), InkTitle, 22, () => CyclawGameManager.Instance.SetState(GameState.Playing));
+            MakeTactileButton("PRetry", card.transform, "↻  やり直す (R)", new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -190), new Vector2(360, 62), RoadBlue, RoadBlueDark, CardWhite, 21, () => CyclawGameManager.Instance.StartStage(CyclawGameManager.Instance.CurrentStageIndex));
+            MakeTactileButton("PHelp", card.transform, "？  操作ガイド", new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -264), new Vector2(174, 54), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 18, () => SetHelpVisible(true));
+            MakeTactileButton("PTitle", card.transform, "タイトルへ", new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(94, -264), new Vector2(174, 54), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 18, () => CyclawGameManager.Instance.ReturnToTitle());
+
+            // Align PHelp left next to PTitle
+            card.transform.Find("PHelp").GetComponent<RectTransform>().anchoredPosition = new Vector2(-94, -264);
         }
 
-        private void BuildClearPanel(Transform root)
+        private void BuildClearScreen(Transform root)
         {
-            _clearPanel = MakeFullPanel("ClearPanel", root, CyclawPalette.WithAlpha(CyclawPalette.InkDark, 0.78f));
-            var card = MakeBox("ClearCard", _clearPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(780, 520), CyclawPalette.PanelBg);
-            MakeBox("TopAccent", card.transform, new Vector2(0, 1), new Vector2(1, 1), Vector2.zero, new Vector2(0, 12), CyclawPalette.SafeGreen);
-            MakeText("CTit", card.transform, "コースクリア！安全運転お疲れさま！", 38, TextAnchor.MiddleCenter, CyclawPalette.SafeGreen, new Vector2(20, -28), new Vector2(740, 56), true);
-            _clearDetailsText = MakeText("CDetails", card.transform, "", 24, TextAnchor.UpperCenter, CyclawPalette.TextLight, new Vector2(40, -104), new Vector2(700, 170), false);
-            var unlockBox = MakeBox("UnlockBox", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -285), new Vector2(680, 74), CyclawPalette.PanelCard);
-            _clearUnlockBanner = MakeText("CUnlock", unlockBox.transform, "", 22, TextAnchor.MiddleCenter, CyclawPalette.AccentGold, new Vector2(16, -6), new Vector2(648, 62), true);
+            _clearPanel = MakeFullContainer("ClearPanel", root);
+            _clearPanel.AddComponent<Image>().color = CyclawPalette.Hex("#0D182B", 0.72f);
 
-            MakeButton("BtnGarage", card.transform, "ガレージで能力強化", new Vector2(48, -396), new Vector2(216, 66), CyclawPalette.AccentGold, CyclawPalette.InkDark, () => CyclawGameManager.Instance.OpenGarage());
-            MakeButton("BtnNext", card.transform, "次のコースへ ▶", new Vector2(282, -396), new Vector2(216, 66), CyclawPalette.SafeGreen, CyclawPalette.InkDark, () =>
+            var card = MakeRoundedCard("ClearCard", _clearPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(740, 500), CardWhite, CyclawUISprites.RoundedCard, true);
+            var banner = MakeRoundedCard("ClearTop", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(704, 72), GreenPop, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("CTit", banner.transform, "コースクリア！安全運転ナイス！", 32, InkTitle, true);
+
+            _clearStatsText = MakeText("CStats", card.transform, "", 24, TextAnchor.UpperCenter, InkTitle, new Vector2(36, -116), new Vector2(668, 160), true);
+
+            var unl = MakeRoundedCard("UnlockPill", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -286), new Vector2(660, 74), CardSoft, CyclawUISprites.RoundedSmall, false);
+            _clearUnlockText = MakeCenteredText("CUnlock", unl.transform, "", 20, RoadBlue, true);
+
+            MakeTactileButton("BtnNext", card.transform, "次のコースへ ▶", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(226, 36), new Vector2(216, 68), RoadBlue, RoadBlueDark, CardWhite, 21, () =>
             {
                 int next = Mathf.Min(CyclawGameManager.Instance.CurrentStageIndex + 1, CyclawDatabase.Stages.Length - 1);
                 CyclawGameManager.Instance.StartStage(next);
             });
-            MakeButton("BtnTitle", card.transform, "コース選択へ", new Vector2(516, -396), new Vector2(216, 66), CyclawPalette.BrandBlue, CyclawPalette.TextLight, () => CyclawGameManager.Instance.ReturnToTitle());
+            MakeTactileButton("BtnGarage", card.transform, "★ ガレージで強化", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(216, 68), GoldPop, CyclawPalette.Hex("#C78400"), InkTitle, 20, () => CyclawGameManager.Instance.OpenGarage());
+            MakeTactileButton("BtnBack", card.transform, "コース一覧", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-226, 36), new Vector2(216, 68), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 20, () =>
+            {
+                CyclawGameManager.Instance.ReturnToTitle();
+                OpenStageSelect();
+            });
         }
 
-        private void BuildBustedPanel(Transform root)
+        private void BuildBustedScreen(Transform root)
         {
-            _bustedPanel = MakeFullPanel("BustedPanel", root, CyclawPalette.WithAlpha(CyclawPalette.InkDark, 0.84f));
-            var card = MakeBox("BustedCard", _bustedPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820, 560), CyclawPalette.PanelBg);
-            MakeBox("TopRed", card.transform, new Vector2(0, 1), new Vector2(1, 1), Vector2.zero, new Vector2(0, 14), CyclawPalette.DangerRed);
-            MakeText("BTit", card.transform, "【検挙】青切符上限突破！交通安全講習行き！", 34, TextAnchor.MiddleCenter, CyclawPalette.DangerRed, new Vector2(20, -30), new Vector2(780, 54), true);
-            _bustedReasonText = MakeText("BReason", card.transform, "", 22, TextAnchor.MiddleCenter, CyclawPalette.AccentGold, new Vector2(36, -90), new Vector2(748, 44), true);
-            _bustedLogText = MakeText("BLog", card.transform, "", 20, TextAnchor.UpperLeft, CyclawPalette.TextLight, new Vector2(52, -150), new Vector2(716, 260), false);
+            _bustedPanel = MakeFullContainer("BustedPanel", root);
+            _bustedPanel.AddComponent<Image>().color = CyclawPalette.Hex("#1A0B12", 0.78f);
 
-            MakeButton("BRetry", card.transform, "すぐ再挑戦する (R)", new Vector2(60, -448), new Vector2(226, 66), CyclawPalette.BrandBlue, CyclawPalette.TextLight, () => CyclawGameManager.Instance.StartStage(CyclawGameManager.Instance.CurrentStageIndex));
-            MakeButton("BGarage", card.transform, "ガレージで強化", new Vector2(302, -448), new Vector2(216, 66), CyclawPalette.AccentGold, CyclawPalette.InkDark, () => CyclawGameManager.Instance.OpenGarage());
-            MakeButton("BTitle", card.transform, "タイトルへ", new Vector2(534, -448), new Vector2(226, 66), CyclawPalette.PanelCard, CyclawPalette.TextLight, () => CyclawGameManager.Instance.ReturnToTitle());
+            var card = MakeRoundedCard("BustedCard", _bustedPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(780, 540), CardWhite, CyclawUISprites.RoundedCard, true);
+            var top = MakeRoundedCard("BTop", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(744, 72), RedPop, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("BTit", top.transform, "検挙！交通安全講習行き！", 32, CardWhite, true);
+
+            _bustedReasonText = MakeText("BReason", card.transform, "", 21, TextAnchor.MiddleCenter, RedPop, new Vector2(36, -104), new Vector2(708, 38), true);
+            _bustedLogText = MakeText("BLog", card.transform, "", 19, TextAnchor.UpperLeft, InkBody, new Vector2(44, -156), new Vector2(692, 240), false);
+
+            MakeTactileButton("BRetry", card.transform, "↻ すぐ再挑戦 (R)", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(-232, 34), new Vector2(220, 68), RoadBlue, RoadBlueDark, CardWhite, 21, () => CyclawGameManager.Instance.StartStage(CyclawGameManager.Instance.CurrentStageIndex));
+            MakeTactileButton("BGarage", card.transform, "★ ガレージで強化", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 34), new Vector2(220, 68), GoldPop, CyclawPalette.Hex("#C78400"), InkTitle, 20, () => CyclawGameManager.Instance.OpenGarage());
+            MakeTactileButton("BTitle", card.transform, "タイトルへ", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(232, 34), new Vector2(220, 68), CardSoft, CyclawPalette.Hex("#C3D0E3"), InkTitle, 20, () => CyclawGameManager.Instance.ReturnToTitle());
+        }
+
+        private void BuildHelpModal(Transform root)
+        {
+            _helpModal = MakeFullContainer("HelpModal", root);
+            _helpModal.AddComponent<Image>().color = CyclawPalette.Hex("#0D182B", 0.76f);
+
+            var card = MakeRoundedCard("HelpCard", _helpModal.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(880, 620), CardWhite, CyclawUISprites.RoundedCard, true);
+            var hdr = MakeRoundedCard("HelpHdr", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(844, 64), RoadBlue, CyclawUISprites.RoundedSmall, false);
+            MakeCenteredText("HTit", hdr.transform, "操作 ＆ 交通ルールガイド", 28, CardWhite, true);
+
+            string[,] rows =
+            {
+                { "W / S / A / D", "こぐ・ブレーキ・曲がる（基本は車道の『左側』を走行！）" },
+                { "E", "左右確認 — 『止まれ』標識では停止＋Eキーで安全ボーナス！" },
+                { "Ctrl", "徐行運転 — 歩道や歩行者のそばはスピードを落とそう" },
+                { "Space", "ベル — 飛び出し猫に有効（※連打しすぎると違反！）" },
+                { "Shift", "降車・押し歩き — 横断歩道や人混みは降りて歩けば安全" },
+                { "L", "ライト点灯 — 夜ステージ(STAGE 3)は点灯必須！" },
+                { "Q / F", "Q: 片手運転スキル（ガレージ解放） ／ F: 停止中のスマホ確認" }
+            };
+
+            for (int i = 0; i < rows.GetLength(0); i++)
+            {
+                float y = -104f - i * 60f;
+                var rowBg = MakeRoundedCard("Row_" + i, card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, y), new Vector2(820, 50), CardSoft, CyclawUISprites.RoundedSmall, false);
+                var keyPill = MakeRoundedCard("K_" + i, rowBg.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(10, 0), new Vector2(180, 36), RoadBlue, CyclawUISprites.Pill, false);
+                MakeCenteredText("KT_" + i, keyPill.transform, rows[i, 0], 18, CardWhite, true);
+                MakeText("Desc_" + i, rowBg.transform, rows[i, 1], 19, TextAnchor.MiddleLeft, InkTitle, new Vector2(206, -4), new Vector2(600, 42), false);
+            }
+
+            MakeTactileButton("BtnCloseHelp", card.transform, "わかった！とじる", new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 26), new Vector2(280, 60), GreenPop, CyclawPalette.Hex("#14854B"), InkTitle, 22, () => SetHelpVisible(false));
+            _helpModal.SetActive(false);
+        }
+
+        // =========================================================================
+        // STATE & SCREEN FLOW
+        // =========================================================================
+        public void OpenStageSelect()
+        {
+            if (_titlePanel != null) _titlePanel.SetActive(false);
+            if (_stageSelectPanel != null)
+            {
+                RebuildStageCards();
+                _stageSelectPanel.SetActive(true);
+            }
+        }
+
+        public void CloseStageSelect()
+        {
+            if (_stageSelectPanel != null) _stageSelectPanel.SetActive(false);
+            if (_titlePanel != null)
+            {
+                RefreshTitleBadges();
+                _titlePanel.SetActive(true);
+            }
+        }
+
+        public void SetHelpVisible(bool visible)
+        {
+            if (_helpModal != null) _helpModal.SetActive(visible);
         }
 
         public void RefreshForState(GameState state)
         {
             _titlePanel.SetActive(state == GameState.Title);
+            _stageSelectPanel.SetActive(false);
+            _helpModal.SetActive(false);
             _garagePanel.SetActive(state == GameState.Garage);
             _hudPanel.SetActive(state == GameState.Playing || state == GameState.Paused);
             _pausePanel.SetActive(state == GameState.Paused);
             _clearPanel.SetActive(state == GameState.StageClear);
             _bustedPanel.SetActive(state == GameState.Busted);
 
-            if (state == GameState.Title) RebuildTitleStageCards();
+            if (state == GameState.Title) RefreshTitleBadges();
             else if (state == GameState.Garage) RebuildGarageLists();
             else if (state == GameState.StageClear) PopulateClearPanel();
             else if (state == GameState.Busted) PopulateBustedPanel();
+            else if (state == GameState.Playing) RebuildViolationCardsHud();
         }
 
-        private void RebuildTitleStageCards()
+        private void RefreshTitleBadges()
         {
-            if (_titleSpSummary != null)
+            if (_titleSpBadge != null) _titleSpBadge.text = $"★ {CyclawSave.SafePoints} SP";
+            if (_titleLawBadge != null)
             {
                 int seen = CyclawSave.GetLawsExperiencedCount();
                 int total = System.Enum.GetValues(typeof(ViolationType)).Length;
-                _titleSpSummary.text = $"所持安全ポイント: {CyclawSave.SafePoints} SP\n体験済み交通ルール: {seen} / {total}（{Mathf.RoundToInt(seen * 100f / total)}%）";
+                _titleLawBadge.text = $"ルール図鑑 {seen}/{total}";
             }
+        }
 
-            foreach (Transform c in _titleStageList) Destroy(c.gameObject);
+        private void RebuildStageCards()
+        {
+            if (_stageSpBadge != null) _stageSpBadge.text = $"★ {CyclawSave.SafePoints} SP";
+            foreach (Transform c in _stageCardsRow) Destroy(c.gameObject);
 
             int maxUnlocked = CyclawSave.HighestUnlockedStage;
             for (int i = 0; i < CyclawDatabase.Stages.Length; i++)
@@ -358,39 +566,60 @@ namespace Cyclaw
                 bool zeroBadge = CyclawSave.HasZeroViolationBadge(i);
                 float best = CyclawSave.GetBestTime(i);
 
-                var card = new GameObject("StageCard_" + i);
-                card.transform.SetParent(_titleStageList, false);
-                var img = card.AddComponent<Image>();
-                img.color = unlocked ? CyclawPalette.PanelCard : CyclawPalette.WithAlpha(CyclawPalette.InkDark, 0.85f);
+                var cardGo = new GameObject("StageCard_" + i);
+                cardGo.transform.SetParent(_stageCardsRow, false);
+                var img = cardGo.AddComponent<Image>();
+                img.sprite = CyclawUISprites.RoundedCard;
+                img.type = Image.Type.Sliced;
+                img.color = unlocked ? CardWhite : CyclawPalette.Hex("#DCE2EC", 0.88f);
 
-                // Top color strip
-                Color stripCol = st.isNightMode ? CyclawPalette.BrandBlue : (st.hasPolicePatrol ? CyclawPalette.DangerRed : CyclawPalette.SafeGreen);
-                MakeBox("Strip", card.transform, new Vector2(0, 1), new Vector2(1, 1), Vector2.zero, new Vector2(0, 8), unlocked ? stripCol : CyclawPalette.TextMuted);
+                // Bold Road-Sign Header Strip
+                Color headerCol = !unlocked ? CyclawPalette.Hex("#8897AD") :
+                    (st.isNightMode ? CyclawPalette.Hex("#20345E") : (st.hasPolicePatrol ? RedPop : RoadBlue));
+                var topBand = MakeRoundedCard("TopBand", cardGo.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -14), new Vector2(380, 96), headerCol, CyclawUISprites.RoundedSmall, false);
+                MakeText("Num", topBand.transform, $"STAGE {i + 1}", 18, TextAnchor.MiddleLeft, CyclawPalette.Hex("#DCEBFF"), new Vector2(18, -10), new Vector2(180, 26), true);
+                string modeTag = st.isNightMode ? "★ 夜モード" : (st.hasPolicePatrol ? "● 巡回あり" : "☀ 昼間");
+                MakeText("Mode", topBand.transform, modeTag, 17, TextAnchor.MiddleRight, GoldPop, new Vector2(190, -10), new Vector2(172, 26), true);
+                MakeText("Dest", topBand.transform, st.destinationJp, 26, TextAnchor.MiddleLeft, CardWhite, new Vector2(18, -42), new Vector2(344, 42), true);
 
-                MakeText("SName", card.transform, st.nameJp, 21, TextAnchor.UpperLeft, unlocked ? CyclawPalette.TextLight : CyclawPalette.TextMuted, new Vector2(18, -18), new Vector2(390, 34), true);
-                MakeText("SSub", card.transform, st.subtitleJp, 16, TextAnchor.UpperLeft, CyclawPalette.AccentGold, new Vector2(18, -54), new Vector2(390, 28), true);
-                MakeText("SDesc", card.transform, st.descriptionJp, 15, TextAnchor.UpperLeft, CyclawPalette.TextMuted, new Vector2(18, -88), new Vector2(390, 120), false);
+                // Clean Visual Icon Chips (instead of long paragraphs!)
+                MakeInfoChip(cardGo.transform, $"距離   約 {Mathf.RoundToInt(st.approxDistanceMeters)} m", new Vector2(20, -134), CardSoft, InkTitle);
+                MakeInfoChip(cardGo.transform, $"報酬   +{st.baseRewardSP} SP", new Vector2(20, -196), CyclawPalette.Hex("#FFF4D4"), InkTitle);
 
-                string meta = $"距離: 約{Mathf.RoundToInt(st.approxDistanceMeters)}m   報酬: {st.baseRewardSP}SP";
-                if (best > 0.1f) meta += $"\nベスト: {best:0.0}秒" + (zeroBadge ? "  ★違反ゼロ達成" : "");
-                else meta += st.isNightMode ? "\n【夜モード・無灯火注意】" : (st.hasPolicePatrol ? "\n【パトカー巡回あり】" : "\n初回クリアで新要素解放！");
+                string gimmick = i == 0 ? "基本：一時停止 ＆ 飛び出し猫" :
+                                 i == 1 ? "新要素：複雑交差点 ＆ スマホ通知" :
+                                 i == 2 ? "新要素：夜間走行（ライト必須！）" :
+                                          "最終試験：全ルール ＆ パトカー";
+                MakeInfoChip(cardGo.transform, gimmick, new Vector2(20, -258), CyclawPalette.Hex("#E4F0FF"), RoadBlueDark);
 
-                MakeText("SMeta", card.transform, meta, 16, TextAnchor.UpperLeft, zeroBadge ? CyclawPalette.SafeGreen : CyclawPalette.BrandCream, new Vector2(18, -214), new Vector2(390, 52), true);
+                // Record / Badge area
+                string recordTxt = best > 0.1f
+                    ? $"ベスト {best:0.0}秒" + (zeroBadge ? "   ★違反ゼロ" : "")
+                    : (unlocked ? "まだ未走破！挑戦しよう" : $"STAGE {i} クリアで解放");
+                MakeText("Rec", cardGo.transform, recordTxt, 19, TextAnchor.MiddleCenter, zeroBadge ? GreenPop : InkBody, new Vector2(20, -340), new Vector2(368, 44), true);
 
-                int capturedIdx = i;
-                string btnLabel = unlocked ? "このコースを走る ▶" : "🔒 前ステージクリアで解放";
-                Color btnBg = unlocked ? CyclawPalette.BrandBlue : CyclawPalette.InkDark;
-                var btn = MakeButton("PlayBtn", card.transform, btnLabel, new Vector2(18, -278), new Vector2(360, 52), btnBg, CyclawPalette.TextLight, () =>
+                int idx = i;
+                var btn = MakeTactileButton("GoBtn", cardGo.transform, unlocked ? "▶  このコースを走る" : "未解放",
+                    new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 28), new Vector2(350, 70),
+                    unlocked ? GreenPop : CyclawPalette.Hex("#B8C3D4"),
+                    unlocked ? CyclawPalette.Hex("#14854B") : CyclawPalette.Hex("#97A4B8"),
+                    unlocked ? InkTitle : CardWhite, 22, () =>
                 {
-                    if (unlocked) CyclawGameManager.Instance.StartStage(capturedIdx);
+                    if (unlocked) CyclawGameManager.Instance.StartStage(idx);
                 });
                 btn.interactable = unlocked;
             }
         }
 
+        private void MakeInfoChip(Transform parent, string text, Vector2 topLeft, Color bg, Color fg)
+        {
+            var chip = MakeRoundedCard("Chip", parent, new Vector2(0, 1), new Vector2(0, 1), topLeft, new Vector2(368, 48), bg, CyclawUISprites.RoundedSmall, false);
+            MakeText("Txt", chip.transform, text, 19, TextAnchor.MiddleLeft, fg, new Vector2(18, -4), new Vector2(334, 40), true);
+        }
+
         private void RebuildGarageLists()
         {
-            if (_garageSpText != null) _garageSpText.text = $"所持安全ポイント: {CyclawSave.SafePoints} SP";
+            if (_garageSpText != null) _garageSpText.text = $"★ {CyclawSave.SafePoints} SP";
 
             foreach (Transform c in _garageCharList) Destroy(c.gameObject);
             foreach (var ch in CyclawDatabase.Characters)
@@ -401,18 +630,25 @@ namespace Cyclaw
                 var row = new GameObject("CharRow_" + ch.id);
                 row.transform.SetParent(_garageCharList, false);
                 var img = row.AddComponent<Image>();
-                img.color = selected ? CyclawPalette.BrandBlueDark : CyclawPalette.PanelCard;
+                img.sprite = CyclawUISprites.RoundedSmall;
+                img.type = Image.Type.Sliced;
+                img.color = selected ? CyclawPalette.Hex("#DCEBFF") : CardSoft;
 
-                MakeBox("Swatch", row.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(16, 0), new Vector2(22, 92), ch.jacketColor);
-                MakeText("CName", row.transform, $"{ch.nameJp}（{ch.roleJp}）", 22, TextAnchor.UpperLeft, CyclawPalette.TextLight, new Vector2(54, -14), new Vector2(400, 34), true);
-                MakeText("CPerk", row.transform, ch.perkJp, 16, TextAnchor.UpperLeft, CyclawPalette.TextMuted, new Vector2(54, -52), new Vector2(420, 62), false);
+                // Circular Avatar Badge
+                var av = MakeRoundedCard("Avatar", row.transform, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(16, 0), new Vector2(66, 66), ch.jacketColor, CyclawUISprites.CircleFill, false);
+                MakeCenteredText("AvInitial", av.transform, ch.nameJp.Substring(0, 1), 28, CardWhite, true);
+
+                MakeText("CName", row.transform, ch.nameJp, 23, TextAnchor.MiddleLeft, InkTitle, new Vector2(96, -18), new Vector2(220, 34), true);
+                string shortPerk = ch.id == 0 ? "バランス型" : (ch.id == 1 ? "違反耐性+1・ブレーキ強化" : (ch.id == 2 ? "最高速 +18%！" : "SP+35%・片手運転達人"));
+                MakeText("CPerk", row.transform, shortPerk, 17, TextAnchor.MiddleLeft, InkBody, new Vector2(96, -54), new Vector2(240, 30), false);
 
                 int cid = ch.id;
-                string label = selected ? "選択中 ✓" : (unlocked ? "選択する" : $"解放 ({ch.unlockCostSP} SP)");
-                Color bCol = selected ? CyclawPalette.SafeGreen : (unlocked ? CyclawPalette.BrandBlue : CyclawPalette.AccentGold);
-                Color tCol = (selected || !unlocked) ? CyclawPalette.InkDark : CyclawPalette.TextLight;
+                string lbl = selected ? "選択中 ✓" : (unlocked ? "選ぶ" : $"{ch.unlockCostSP} SP");
+                Color bg = selected ? GreenPop : (unlocked ? RoadBlue : GoldPop);
+                Color lip = selected ? CyclawPalette.Hex("#14854B") : (unlocked ? RoadBlueDark : CyclawPalette.Hex("#C78400"));
+                Color fg = (selected || !unlocked) ? InkTitle : CardWhite;
 
-                MakeButton("CBtn", row.transform, label, new Vector2(486, -34), new Vector2(176, 56), bCol, tCol, () =>
+                MakeTactileButton("CBtn", row.transform, lbl, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-16, 0), new Vector2(128, 52), bg, lip, fg, 19, () =>
                 {
                     if (unlocked)
                     {
@@ -439,23 +675,33 @@ namespace Cyclaw
                 int lvl = CyclawSave.GetUpgradeLevel(upg.type);
                 bool maxed = lvl >= upg.maxLevel;
                 int cost = CyclawSave.GetUpgradeCost(upg);
+                bool canAfford = !maxed && CyclawSave.SafePoints >= cost;
 
                 var row = new GameObject("UpgRow_" + upg.type);
                 row.transform.SetParent(_garageUpgradeList, false);
-                row.AddComponent<Image>().color = CyclawPalette.PanelCard;
+                var img = row.AddComponent<Image>();
+                img.sprite = CyclawUISprites.RoundedSmall;
+                img.type = Image.Type.Sliced;
+                img.color = CardSoft;
 
-                string pips = "";
-                for (int p = 0; p < upg.maxLevel; p++) pips += (p < lvl ? "★" : "☆");
+                string stars = "";
+                for (int s = 0; s < upg.maxLevel; s++) stars += (s < lvl ? "★" : "☆");
 
-                MakeText("UName", row.transform, $"{upg.nameJp}   Lv.{lvl}/{upg.maxLevel}  {pips}", 21, TextAnchor.UpperLeft, CyclawPalette.TextLight, new Vector2(20, -12), new Vector2(510, 32), true);
-                MakeText("UDesc", row.transform, upg.descJp, 16, TextAnchor.UpperLeft, CyclawPalette.TextMuted, new Vector2(20, -48), new Vector2(510, 54), false);
+                MakeText("UName", row.transform, upg.nameJp, 21, TextAnchor.MiddleLeft, InkTitle, new Vector2(18, -12), new Vector2(360, 32), true);
+                MakeText("UStars", row.transform, $"Lv.{lvl}/{upg.maxLevel}   {stars}", 19, TextAnchor.MiddleLeft, CyclawPalette.Hex("#B87400"), new Vector2(18, -46), new Vector2(320, 28), true);
+                string shortDesc = upg.type == UpgradeType.LegStrength ? "速度＆加速 UP" :
+                                   upg.type == UpgradeType.BrakeMastery ? "急停止パワー UP" :
+                                   upg.type == UpgradeType.SafetyVision ? "左右確認SP＆範囲 UP" :
+                                   upg.type == UpgradeType.OneHandedSkill ? "Q片手運転 解放" : "違反上限 +1";
+                MakeText("UDesc", row.transform, shortDesc, 17, TextAnchor.MiddleLeft, InkBody, new Vector2(18, -76), new Vector2(350, 28), false);
 
                 UpgradeDef captured = upg;
-                string btnLbl = maxed ? "MAX!" : $"強化 ({cost} SP)";
-                bool canAfford = !maxed && CyclawSave.SafePoints >= cost;
-                var btn = MakeButton("UBtn", row.transform, btnLbl, new Vector2(546, -24), new Vector2(176, 54),
-                    maxed ? CyclawPalette.SafeGreen : (canAfford ? CyclawPalette.AccentGold : CyclawPalette.InkDark),
-                    (maxed || canAfford) ? CyclawPalette.InkDark : CyclawPalette.TextMuted, () =>
+                string bLbl = maxed ? "MAX ✓" : $"強化 {cost}SP";
+                Color bg = maxed ? GreenPop : (canAfford ? GoldPop : CyclawPalette.Hex("#CBD5E3"));
+                Color lip = maxed ? CyclawPalette.Hex("#14854B") : (canAfford ? CyclawPalette.Hex("#C78400") : CyclawPalette.Hex("#ABB7C9"));
+                Color fg = (maxed || canAfford) ? InkTitle : InkBody;
+
+                var btn = MakeTactileButton("UBtn", row.transform, bLbl, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-16, 0), new Vector2(148, 54), bg, lip, fg, 18, () =>
                 {
                     if (!maxed && CyclawSave.SafePoints >= cost)
                     {
@@ -474,12 +720,11 @@ namespace Cyclaw
             var gm = CyclawGameManager.Instance;
             if (gm == null) return;
             bool zero = gm.RunViolations.Count == 0;
-            _clearDetailsText.text =
-                $"コース：{gm.CurrentStage.nameJp}\n" +
-                $"走破タイム：{gm.StageElapsed:0.0} 秒   ｜   違反回数：{gm.RunViolations.Count} 回\n" +
-                (zero ? "★ 違反ゼロバッジ獲得！（ボーナス +100 SP）\n" : "") +
-                $"今回獲得した安全ポイント：+{gm.RunSafePointsEarned} SP（累計 {CyclawSave.SafePoints} SP）";
-            _clearUnlockBanner.text = gm.CurrentStage.unlockBannerJp;
+            _clearStatsText.text =
+                $"{gm.CurrentStage.destinationJp} 到着！\n\n" +
+                $"タイム  {gm.StageElapsed:0.0}秒   ｜   違反  {gm.RunViolations.Count}回\n" +
+                $"獲得  +{gm.RunSafePointsEarned} SP" + (zero ? "  （★違反ゼロボーナス込！）" : "");
+            _clearUnlockText.text = gm.CurrentStage.unlockBannerJp;
         }
 
         public void SetBustedReason(string reason) => _pendingBustedReason = reason;
@@ -489,15 +734,15 @@ namespace Cyclaw
             var gm = CyclawGameManager.Instance;
             if (gm == null) return;
             _bustedReasonText.text = _pendingBustedReason;
-            string log = "【今回の違反ふりかえり（道交法チェック）】\n";
+            string log = "【今回の違反メモ】\n";
             int shown = 0;
             foreach (var rv in gm.RunViolations)
             {
-                if (shown >= 5) break;
-                log += $"・{rv.def.titleJp}（+{rv.def.points}pt / {rv.def.lawArticle}）— {rv.def.tsukkomiJp}\n";
+                if (shown >= 4) break;
+                log += $"・{rv.def.titleJp}（+{rv.def.points}pt）— {rv.def.tsukkomiJp}\n";
                 shown++;
             }
-            log += $"\n※走行中に稼いだ安全ポイント（累計 {CyclawSave.SafePoints} SP）はそのまま残ります！ガレージで強化して再挑戦しよう！";
+            log += $"\n★ 貯まった {CyclawSave.SafePoints} SP はそのまま！ガレージで強化して再挑戦しよう！";
             _bustedLogText.text = log;
         }
 
@@ -505,16 +750,20 @@ namespace Cyclaw
         {
             if (_violationPopup == null) return;
             _violationPopup.SetActive(true);
-            _violationPopupTimer = 4.2f;
+            _violationPopAnim?.PlayPop();
+            _violationPopupTimer = 4.0f;
 
-            string tierTag = def.tier == CardTier.RedViolation ? "【赤切符級】" : (def.tier == CardTier.BlueTicket ? "【青切符】" : "【注意カード】");
-            Color tierCol = def.tier == CardTier.RedViolation ? CyclawPalette.DangerRed : (def.tier == CardTier.BlueTicket ? CyclawPalette.BlueTicket : CyclawPalette.CautionYellow);
+            string tierTag = def.tier == CardTier.RedViolation ? "赤切符級" : (def.tier == CardTier.BlueTicket ? "青切符" : "注意カード");
+            Color tierCol = def.tier == CardTier.RedViolation ? RedPop : (def.tier == CardTier.BlueTicket ? RoadBlue : AmberPop);
+            Color hdrTxtCol = def.tier == CardTier.YellowWarning ? InkTitle : CardWhite;
 
-            _violationCardBg.color = tierCol;
-            _violationTitle.color = tierCol;
-            _violationTitle.text = $"{tierTag}{def.titleJp}  +{def.points}pt";
-            _violationLaw.text = $"{def.lawArticle}（反則金目安：{def.fineYen:N0}円）";
-            _violationTsukkomi.text = def.tsukkomiJp;
+            _violationTopBar.color = tierCol;
+            _violationBadgeTxt.color = hdrTxtCol;
+            _violationFineTxt.color = hdrTxtCol;
+            _violationBadgeTxt.text = $"{tierTag}  +{def.points}pt";
+            _violationFineTxt.text = $"目安 ¥{def.fineYen:N0}";
+            _violationTitleTxt.text = def.titleJp;
+            _violationTsukkomiTxt.text = $"{def.tsukkomiJp}\n({def.lawArticle})";
 
             RebuildViolationCardsHud();
         }
@@ -523,13 +772,16 @@ namespace Cyclaw
         {
             if (_safeToast == null) return;
             _safeToast.SetActive(true);
+            _safeToastPop?.PlayPop();
             _safeToastText.text = msg;
-            _safeToastTimer = 2.6f;
+            _safeToastTimer = 2.5f;
         }
 
         public void SetPhonePopupVisible(bool visible)
         {
-            if (_phonePopup != null) _phonePopup.SetActive(visible);
+            if (_phonePopup == null) return;
+            _phonePopup.SetActive(visible);
+            if (visible) _phonePopAnim?.PlayPop();
         }
 
         private void RebuildViolationCardsHud()
@@ -542,14 +794,9 @@ namespace Cyclaw
             for (int i = Mathf.Max(0, gm.RunViolations.Count - maxCards); i < gm.RunViolations.Count; i++)
             {
                 var rv = gm.RunViolations[i];
-                var chip = new GameObject("Card_" + i);
-                chip.transform.SetParent(_hudCardSlotRoot, false);
-                var rt = chip.AddComponent<RectTransform>();
-                rt.sizeDelta = new Vector2(56, 32);
-                var img = chip.AddComponent<Image>();
-                img.color = rv.def.tier == CardTier.RedViolation ? CyclawPalette.DangerRed :
-                           (rv.def.tier == CardTier.BlueTicket ? CyclawPalette.BlueTicket : CyclawPalette.CautionYellow);
-                MakeText("CTxt", chip.transform, $"+{rv.def.points}", 18, TextAnchor.MiddleCenter, CyclawPalette.InkDark, Vector2.zero, new Vector2(56, 32), true);
+                Color col = rv.def.tier == CardTier.RedViolation ? RedPop : (rv.def.tier == CardTier.BlueTicket ? RoadBlue : AmberPop);
+                var chip = MakeRoundedCard("C_" + i, _hudCardSlotRoot, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(44, 28), col, CyclawUISprites.Pill, false);
+                MakeCenteredText("T", chip.transform, $"+{rv.def.points}", 16, rv.def.tier == CardTier.YellowWarning ? InkTitle : CardWhite, true);
             }
         }
 
@@ -561,131 +808,202 @@ namespace Cyclaw
             if (_violationPopupTimer > 0f)
             {
                 _violationPopupTimer -= Time.unscaledDeltaTime;
-                if (_violationPopupTimer <= 0f && _violationPopup != null)
-                    _violationPopup.SetActive(false);
+                if (_violationPopupTimer <= 0f && _violationPopup != null) _violationPopup.SetActive(false);
             }
 
             if (_safeToastTimer > 0f)
             {
                 _safeToastTimer -= Time.unscaledDeltaTime;
-                if (_safeToastTimer <= 0f && _safeToast != null)
-                    _safeToast.SetActive(false);
+                if (_safeToastTimer <= 0f && _safeToast != null) _safeToast.SetActive(false);
             }
 
-            if (gm.State == GameState.Playing && gm.player != null)
+            if (gm.State != GameState.Playing || gm.player == null) return;
+
+            // 1. Navigation Sign
+            _hudNavDest.text = gm.CurrentStage.destinationJp;
+            _hudNavDist.text = $"{Mathf.RoundToInt(gm.DistanceToGoal)} m";
+            _hudNavFill.fillAmount = gm.Progress01;
+            if (_hudNavBikeDot != null)
+                _hudNavBikeDot.anchoredPosition = new Vector2(gm.Progress01 * 432f, 0f);
+
+            // 2. Top-Right Time, SP, Light
+            float rem = Mathf.Max(0f, gm.CurrentStage.timeLimitSeconds - gm.StageElapsed);
+            int mins = Mathf.FloorToInt(rem / 60f);
+            int secs = Mathf.FloorToInt(rem % 60f);
+            _hudTimerText.text = $"残り {mins}:{secs:00}";
+            _hudSpText.text = $"★ {CyclawSave.SafePoints} SP";
+
+            bool lightOn = gm.player.IsHeadlightOn;
+            bool needLight = gm.CurrentStage.isNightMode && !lightOn;
+            _hudLightPill.SetActive(gm.CurrentStage.isNightMode || lightOn);
+            if (needLight)
             {
-                _hudStageName.text = gm.CurrentStage.nameJp;
-                _hudDistText.text = $"目的地：{gm.CurrentStage.destinationJp}   残り {Mathf.RoundToInt(gm.DistanceToGoal)}m";
-                _hudProgressFill.fillAmount = gm.Progress01;
+                float pulse = 0.7f + 0.3f * Mathf.Abs(Mathf.Sin(Time.time * 7f));
+                _hudLightBg.color = Color.Lerp(RedPop, AmberPop, pulse * 0.35f);
+                _hudLightText.text = "！ [L] ライト点灯";
+                _hudLightText.color = CardWhite;
+            }
+            else
+            {
+                _hudLightBg.color = lightOn ? GreenPop : HudDark;
+                _hudLightText.text = lightOn ? "● ライト ON" : "[L] ライト OFF";
+                _hudLightText.color = lightOn ? InkTitle : CardWhite;
+            }
 
-                _hudSpText.text = $"安全ポイント: {CyclawSave.SafePoints} SP";
-                float remTime = Mathf.Max(0f, gm.CurrentStage.timeLimitSeconds - gm.StageElapsed);
-                _hudTimerText.text = $"残り時間: {Mathf.CeilToInt(remTime)} 秒";
+            // 3. Circular Speedometer + Lane Sign
+            float kmh = gm.player.SpeedKmh;
+            _hudSpeedNum.text = $"{Mathf.RoundToInt(kmh)}";
+            _hudSpeedRing.fillAmount = Mathf.Clamp01(kmh / 45f);
+            _hudSpeedRing.color = kmh > 30f ? AmberPop : RoadBlue;
 
-                bool lightOn = gm.player.IsHeadlightOn;
-                bool needsLight = gm.CurrentStage.isNightMode && !lightOn;
-                _hudLightText.text = needsLight ? "⚠ [L] ライト OFF！すぐ点灯！" : (lightOn ? "💡 [L] ライト: ON" : "[L] ライト: OFF（昼間OK）");
-                _hudLightBadge.color = needsLight ? CyclawPalette.DangerRed : (lightOn ? CyclawPalette.SafeGreen : CyclawPalette.PanelCard);
+            bool badLane = gm.IsWrongSideNow || (gm.IsSidewalkNow && gm.player.CurrentSpeed > 4.2f);
+            _hudLanePill.color = badLane ? RedPop : (gm.player.IsCrawling || gm.player.IsDismounted ? AmberPop : GreenPop);
+            _hudLaneText.color = badLane ? CardWhite : InkTitle;
+            _hudLaneText.text = gm.IsWrongSideNow ? "⚠ 右側逆走！" :
+                                (gm.player.IsDismounted ? "押し歩き OK" :
+                                (gm.player.IsCrawling ? "徐行 OK" :
+                                (gm.IsSidewalkNow && gm.player.CurrentSpeed > 4.2f ? "⚠ 歩道徐行！" : "左側通行 OK")));
 
-                _hudSpeedText.text = $"{Mathf.RoundToInt(gm.player.SpeedKmh)} km/h";
-                _hudLaneText.text = gm.CurrentLaneStatusJp;
-                _hudLaneBadge.color = (gm.IsWrongSideNow || (gm.IsSidewalkNow && gm.player.CurrentSpeed > 4.2f))
-                    ? CyclawPalette.DangerRed
-                    : (gm.player.IsCrawling || gm.player.IsDismounted ? CyclawPalette.CautionYellow : CyclawPalette.SafeGreen);
+            // 4. GTA Violation Gauge
+            float ratio = Mathf.Clamp01(gm.ViolationPoints / (float)Mathf.Max(1, gm.MaxViolationPoints));
+            _hudViolationFill.fillAmount = ratio;
+            _hudViolationFill.color = ratio >= 0.66f ? RedPop : (ratio >= 0.33f ? RoadBlue : (ratio > 0f ? AmberPop : GreenPop));
+            _hudViolationPts.text = $"違反 {gm.ViolationPoints} / {gm.MaxViolationPoints}";
+            _hudViolationRank.text = gm.ViolationPoints == 0 ? "優良" : (ratio >= 0.66f ? "検挙寸前！" : "注意");
+            _hudViolationRank.color = gm.ViolationPoints == 0 ? GreenPop : (ratio >= 0.66f ? RedPop : AmberPop);
 
-                float ratio = Mathf.Clamp01(gm.ViolationPoints / (float)Mathf.Max(1, gm.MaxViolationPoints));
-                _hudViolationBarFill.fillAmount = ratio;
-                _hudViolationBarFill.color = ratio >= 0.66f ? CyclawPalette.DangerRed : (ratio >= 0.33f ? CyclawPalette.BlueTicket : CyclawPalette.CautionYellow);
-                string rankJp = gm.ViolationPoints == 0 ? "模範ライダー" : (ratio >= 0.66f ? "検挙寸前！" : "要注意");
-                _hudViolationCountText.text = $"違反ポイント: {gm.ViolationPoints} / {gm.MaxViolationPoints} pt（{rankJp}）";
-                _hudViolationCountText.color = gm.ViolationPoints == 0 ? CyclawPalette.SafeGreen : (ratio >= 0.66f ? CyclawPalette.DangerRed : CyclawPalette.CautionYellow);
+            // 5. Live-Highlighting Physical Keycaps!
+            var kb = Keyboard.current;
+            if (kb != null)
+            {
+                _keyCapE.color = (kb.eKey.isPressed || gm.player.IsLookingAround) ? KeyActive : KeyIdle;
+                _keyCapCtrl.color = (kb.leftCtrlKey.isPressed || kb.rightCtrlKey.isPressed) ? KeyActive : KeyIdle;
+                _keyCapSpace.color = kb.spaceKey.isPressed ? KeyActive : KeyIdle;
+                _keyCapShift.color = gm.player.IsDismounted ? GreenPop : (kb.leftShiftKey.isPressed ? KeyActive : KeyIdle);
+                _keyCapL.color = gm.player.IsHeadlightOn ? GoldPop : KeyIdle;
             }
         }
 
-        // --- UI Factory Helpers ---
-        private GameObject MakeFullPanel(string name, Transform parent, Color bg)
+        // =========================================================================
+        // UI PRIMITIVE FACTORIES (Rounded Cards, Road-Sign Outlines, Tactile Buttons)
+        // =========================================================================
+        private GameObject MakeFullContainer(string name, Transform parent)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var rt = go.AddComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
-            if (bg.a > 0.001f) go.AddComponent<Image>().color = bg;
             return go;
         }
 
-        private GameObject MakeBox(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 pos, Vector2 size, Color col)
+        private GameObject MakeRect(string name, Transform parent, Vector2 aMin, Vector2 aMax, Vector2 posOrMin, Vector2 sizeOrMax)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = anchorMin;
-            rt.anchorMax = anchorMax;
-            rt.pivot = new Vector2(anchorMin.x == anchorMax.x ? anchorMin.x : 0.5f, anchorMin.y == anchorMax.y ? anchorMin.y : 0.5f);
-
-            if (anchorMin == anchorMax)
+            rt.anchorMin = aMin; rt.anchorMax = aMax;
+            if (aMin == aMax)
             {
-                rt.anchoredPosition = pos;
-                rt.sizeDelta = size;
+                rt.pivot = aMin;
+                rt.anchoredPosition = posOrMin;
+                rt.sizeDelta = sizeOrMax;
             }
             else
             {
-                rt.offsetMin = pos;
-                rt.offsetMax = new Vector2(pos.x + size.x, pos.y + size.y);
-                // Handle stretch anchors neatly when size <= 0
-                if (anchorMin.x != anchorMax.x && anchorMin.y == anchorMax.y)
-                {
-                    rt.pivot = new Vector2(0.5f, anchorMin.y);
-                    rt.offsetMin = new Vector2(pos.x, pos.y);
-                    rt.offsetMax = new Vector2(pos.x + size.x, pos.y + size.y);
-                    if (anchorMin.y > 0.5f)
-                    {
-                        rt.anchoredPosition = new Vector2(0, pos.y);
-                        rt.sizeDelta = new Vector2(size.x, size.y);
-                    }
-                    else
-                    {
-                        rt.anchoredPosition = new Vector2(0, pos.y);
-                        rt.sizeDelta = new Vector2(size.x, size.y);
-                    }
-                }
-                else if (anchorMin.x == anchorMax.x && anchorMin.y != anchorMax.y)
-                {
-                    rt.pivot = new Vector2(anchorMin.x, 0.5f);
-                    rt.anchoredPosition = new Vector2(pos.x, 0);
-                    rt.sizeDelta = new Vector2(size.x, size.y);
-                }
-                else if (anchorMin.x != anchorMax.x && anchorMin.y != anchorMax.y)
-                {
-                    rt.offsetMin = pos;
-                    rt.offsetMax = new Vector2(-pos.x, -pos.y);
-                }
+                rt.offsetMin = posOrMin;
+                rt.offsetMax = sizeOrMax;
             }
-
-            go.AddComponent<Image>().color = col;
             return go;
         }
 
-        private GameObject MakeAnchoredRect(string name, Transform parent, Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax, Color col)
+        private GameObject MakeRoundedCard(string name, Transform parent, Vector2 aMin, Vector2 aMax, Vector2 pos, Vector2 size, Color color, Sprite sprite, bool dropShadow)
+        {
+            var go = MakeRect(name, parent, aMin, aMax, pos, size);
+
+            var img = go.AddComponent<Image>();
+            img.sprite = sprite;
+            img.type = (sprite == CyclawUISprites.CircleFill || sprite == CyclawUISprites.CircleRing) ? Image.Type.Simple : Image.Type.Sliced;
+            img.color = color;
+
+            if (dropShadow)
+            {
+                var sh = go.AddComponent<Shadow>();
+                sh.effectColor = new Color(0.04f, 0.09f, 0.18f, 0.34f);
+                sh.effectDistance = new Vector2(0f, -7f);
+            }
+            return go;
+        }
+
+        private void AddRoadSignOutline(Transform parent, Color color, float inset)
+        {
+            var border = MakeRect("SignOutline", parent, Vector2.zero, Vector2.one, new Vector2(inset, inset), new Vector2(-inset, -inset));
+            var img = border.AddComponent<Image>();
+            img.sprite = CyclawUISprites.RoundedBorder;
+            img.type = Image.Type.Sliced;
+            img.color = color;
+            img.raycastTarget = false;
+        }
+
+        private Image MakeHudKeyCap(Transform parent, string key, string label, float width)
+        {
+            var cap = MakeRoundedCard("Key_" + key, parent, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(width, 44), KeyIdle, CyclawUISprites.Pill, false);
+            MakeCenteredText("Txt", cap.transform, $"[{key}] {label}", 16, CardWhite, true);
+            return cap.GetComponent<Image>();
+        }
+
+        private Button MakeTactileButton(string name, Transform parent, string label, Vector2 aMin, Vector2 aMax, Vector2 pos, Vector2 size, Color faceColor, Color lipColor, Color textColor, int fontSize, UnityEngine.Events.UnityAction onClick)
+        {
+            var go = MakeRect(name, parent, aMin, aMax, pos, size);
+
+            var faceImg = go.AddComponent<Image>();
+            faceImg.sprite = CyclawUISprites.RoundedSmall;
+            faceImg.type = Image.Type.Sliced;
+            faceImg.color = faceColor;
+
+            // 3D tactile bottom lip (renders cleanly BEHIND the rounded button face!)
+            var lip = go.AddComponent<Shadow>();
+            lip.effectColor = lipColor;
+            lip.effectDistance = new Vector2(0f, -6f);
+
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = faceImg;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.06f, 1.06f, 1.06f, 1f);
+            colors.pressedColor = new Color(0.92f, 0.92f, 0.92f, 1f);
+            colors.disabledColor = new Color(0.85f, 0.85f, 0.85f, 0.7f);
+            colors.fadeDuration = 0.08f;
+            btn.colors = colors;
+            btn.onClick.AddListener(onClick);
+
+            go.AddComponent<CyclawUIButtonJuice>();
+
+            MakeCenteredText("Label", go.transform, label, fontSize, textColor, true);
+            return btn;
+        }
+
+        private Text MakeCenteredText(string name, Transform parent, string text, int fontSize, Color color, bool bold)
+        {
+            var go = MakeRect(name, parent, Vector2.zero, Vector2.one, new Vector2(8, 2), new Vector2(-8, -2));
+            var t = go.AddComponent<Text>();
+            t.font = bold ? fontBold : fontRegular;
+            t.text = text;
+            t.fontSize = fontSize;
+            t.alignment = TextAnchor.MiddleCenter;
+            t.color = color;
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            t.raycastTarget = false;
+            return t;
+        }
+
+        private Text MakeText(string name, Transform parent, string text, int fontSize, TextAnchor align, Color color, Vector2 topLeftPos, Vector2 size, bool bold, bool shadow = false)
         {
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = anchorMin;
-            rt.anchorMax = anchorMax;
-            rt.offsetMin = offsetMin;
-            rt.offsetMax = offsetMax;
-            go.AddComponent<Image>().color = col;
-            return go;
-        }
-
-        private Text MakeText(string name, Transform parent, string text, int fontSize, TextAnchor align, Color color, Vector2 topLeftPos, Vector2 size, bool bold)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0, 1);
-            rt.anchorMax = new Vector2(0, 1);
+            rt.anchorMin = new Vector2(0, 1); rt.anchorMax = new Vector2(0, 1);
             rt.pivot = new Vector2(0, 1);
             rt.anchoredPosition = topLeftPos;
             rt.sizeDelta = size;
@@ -699,29 +1017,14 @@ namespace Cyclaw
             t.horizontalOverflow = HorizontalWrapMode.Wrap;
             t.verticalOverflow = VerticalWrapMode.Overflow;
             t.raycastTarget = false;
+
+            if (shadow)
+            {
+                var sh = go.AddComponent<Shadow>();
+                sh.effectColor = new Color(0.04f, 0.1f, 0.22f, 0.5f);
+                sh.effectDistance = new Vector2(0f, -4f);
+            }
             return t;
-        }
-
-        private Button MakeButton(string name, Transform parent, string label, Vector2 topLeftPos, Vector2 size, Color bgColor, Color textColor, UnityEngine.Events.UnityAction onClick)
-        {
-            var go = new GameObject(name);
-            go.transform.SetParent(parent, false);
-            var rt = go.AddComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0, 1);
-            rt.anchorMax = new Vector2(0, 1);
-            rt.pivot = new Vector2(0, 1);
-            rt.anchoredPosition = topLeftPos;
-            rt.sizeDelta = size;
-
-            var img = go.AddComponent<Image>();
-            img.color = bgColor;
-            var btn = go.AddComponent<Button>();
-            btn.targetGraphic = img;
-            btn.onClick.AddListener(onClick);
-
-            var lbl = MakeText("Label", go.transform, label, 20, TextAnchor.MiddleCenter, textColor, Vector2.zero, size, true);
-            lbl.raycastTarget = false;
-            return btn;
         }
     }
 }
