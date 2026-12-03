@@ -317,12 +317,12 @@ namespace Cyclaw
             _hudCardSlotRoot = slotsGo.transform;
 
             // --- TOP-CENTER: Authentic Japanese Blue Highway Sign Nav Pill ---
-            var navSign = MakeRoundedCard("NavRoadSign", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -32), new Vector2(480, 92), RoadBlue, CyclawUISprites.RoundedCard, true);
+            var navSign = MakeRoundedCard("NavRoadSign", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -32), new Vector2(560, 92), RoadBlue, CyclawUISprites.RoundedCard, true);
             AddRoadSignOutline(navSign.transform, CardWhite, 5f);
-            _hudNavDest = MakeText("NavDest", navSign.transform, "丸源ラーメン小金井店", 22, TextAnchor.MiddleLeft, CardWhite, new Vector2(24, -12), new Vector2(300, 34), true);
-            _hudNavDist = MakeText("NavDist", navSign.transform, "320 m", 28, TextAnchor.MiddleRight, GoldPop, new Vector2(320, -10), new Vector2(136, 38), true);
+            _hudNavDest = MakeText("NavDest", navSign.transform, "↑ まっすぐ  丸源ラーメン小金井店", 21, TextAnchor.MiddleLeft, CardWhite, new Vector2(22, -12), new Vector2(396, 34), true);
+            _hudNavDist = MakeText("NavDist", navSign.transform, "320 m", 26, TextAnchor.MiddleRight, GoldPop, new Vector2(416, -10), new Vector2(122, 38), true);
 
-            var nTrack = MakeRoundedCard("NavTrack", navSign.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 16), new Vector2(432, 12), RoadBlueDark, CyclawUISprites.Pill, false);
+            var nTrack = MakeRoundedCard("NavTrack", navSign.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 16), new Vector2(512, 12), RoadBlueDark, CyclawUISprites.Pill, false);
             var nMask = MakeRoundedCard("NavMask", nTrack.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, RoadBlueDark, CyclawUISprites.Pill, false);
             nMask.AddComponent<Mask>().showMaskGraphic = false;
             var nFill = MakeRoundedCard("NavFill", nMask.transform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, GoldPop, CyclawUISprites.WhiteSolid, false);
@@ -829,12 +829,13 @@ namespace Cyclaw
 
             if (gm.State != GameState.Playing || gm.player == null) return;
 
-            // 1. Navigation Sign
-            _hudNavDest.text = gm.CurrentStage.destinationJp;
+            // 1. Navigation Sign (Destination + Turn Direction + Distance)
+            string turn = gm.navGuide != null ? gm.navGuide.CurrentTurnHintJp : "↑ まっすぐ";
+            _hudNavDest.text = $"{turn}  {gm.CurrentStage.destinationJp}";
             _hudNavDist.text = $"{Mathf.RoundToInt(gm.DistanceToGoal)} m";
             _hudNavFill.fillAmount = gm.Progress01;
             if (_hudNavBikeDot != null)
-                _hudNavBikeDot.anchoredPosition = new Vector2(gm.Progress01 * 432f, 0f);
+                _hudNavBikeDot.anchoredPosition = new Vector2(gm.Progress01 * 512f, 0f);
 
             // 2. Top-Right Time, SP, Light
             float rem = Mathf.Max(0f, gm.CurrentStage.timeLimitSeconds - gm.StageElapsed);

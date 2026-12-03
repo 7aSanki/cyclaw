@@ -30,6 +30,7 @@ namespace Cyclaw
         public BicycleController player;
         public CyclawCameraRig cameraRig;
         public CyclawUIController ui;
+        public NavigationGuide3D navGuide;
         public Light directionalLight;
         public Volume globalVolume;
 
@@ -102,6 +103,14 @@ namespace Cyclaw
             if (mapAnchor != null && mapAnchor.mapRoot != null)
                 mapAnchor.Initialize(mapAnchor.mapRoot);
 
+            if (navGuide == null)
+            {
+                var navGo = new GameObject("NavigationGuide3D");
+                navGuide = navGo.AddComponent<NavigationGuide3D>();
+            }
+            navGuide.player = player;
+            navGuide.mapAnchor = mapAnchor;
+
             _daySkyMat = CyclawPalette.CreateProceduralSkyMaterial(false);
             _nightSkyMat = CyclawPalette.CreateProceduralSkyMaterial(true);
 
@@ -158,31 +167,33 @@ namespace Cyclaw
             float dt = Time.deltaTime;
             StageElapsed += dt;
 
-            // Update distance & road lane status
-            mapAnchor.EvaluateRoadPosition(player.transform.position, out float signedLateral, out float prog, out _, out _);
+            // Update distance, true road-centerline lateral offset, and physical mesh surface under tires!
+            mapAnchor.EvaluateRoadPosition(player.transform.position, out float signedLateral, out float prog, out float distAlong, out _, out _);
+            RoadSurfaceKind surface = mapAnchor.DetectSurfaceUnderTires(player.transform.position);
             Progress01 = prog;
-            DistanceToGoal = Vector3.Distance(
-                new Vector3(player.transform.position.x, 0f, player.transform.position.z),
-                new Vector3(mapAnchor.ActiveGoalPosition.x, 0f, mapAnchor.ActiveGoalPosition.z));
+            DistanceToGoal = Mathf.Max(0f, mapAnchor.ActiveRouteLength - distAlong);
 
-            // Japan Left-Side Traffic Rule (relative to Stage 1-3 blue bike lane spine):
-            // signedLateral > +3.6m = crossed centerline into oncoming RIGHT traffic!
-            // signedLateral < -2.6m = rode up onto the gray sidewalk!
-            float wrongSideLimit = CurrentStageIndex == 3 ? 2.4f : 3.6f;
-            float sidewalkLimit = CurrentStageIndex == 3 ? -5.8f : -2.6f;
-            IsWrongSideNow = signedLateral > wrongSideLimit && player.CurrentSpeed > 1.8f && !player.IsDismounted;
-            IsSidewalkNow = signedLateral < sidewalkLimit;
+            // Physically-grounded Japan Left-Side Rule (measured from real WHITE CENTERLINE = 0.0m):
+            // - Legal Left Lane + Blue Bike Lane: signedLateral in [-6.2m .. +1.2m] (or physically on BikeLane/Junction)
+            // - Wrong Side (Oncoming Right Lane): ONLY when > +1.2m past the white centerline on the road (never at Junctions!)
+            // - Sidewalk: ONLY when tires are physically on an actual Sidewalk mesh!
+            IsWrongSideNow = (surface != RoadSurfaceKind.Junction && surface != RoadSurfaceKind.BikeLane)
+                             && signedLateral > 1.25f && signedLateral < 7.0f
+                             && player.CurrentSpeed > 1.8f && !player.IsDismounted;
+            IsSidewalkNow = (surface == RoadSurfaceKind.Sidewalk);
 
             if (player.IsDismounted)
-                CurrentLaneStatusJp = "押し歩き中（安全）";
+                CurrentLaneStatusJp = "押し歩き OK";
+            else if (surface == RoadSurfaceKind.Junction)
+                CurrentLaneStatusJp = "交差点通過中";
             else if (IsWrongSideNow)
-                CurrentLaneStatusJp = "⚠ 右側通行（逆走注意！）";
+                CurrentLaneStatusJp = "！ 右側逆走注意";
             else if (IsSidewalkNow)
-                CurrentLaneStatusJp = player.CurrentSpeed > 4.2f ? "⚠ 歩道高速（Ctrlで徐行！）" : "歩道徐行 OK";
+                CurrentLaneStatusJp = player.CurrentSpeed > 4.6f ? "！ 歩道徐行！" : "歩道徐行 OK";
             else if (player.IsOneHandedActive)
-                CurrentLaneStatusJp = "片手運転スキル発動中";
+                CurrentLaneStatusJp = "片手スキル中";
             else if (player.IsCrawling)
-                CurrentLaneStatusJp = "徐行運転 OK";
+                CurrentLaneStatusJp = "徐行 OK";
             else
                 CurrentLaneStatusJp = "左側通行 OK";
 
@@ -190,9 +201,9 @@ namespace Cyclaw
             if (IsWrongSideNow)
             {
                 _wrongSideTimer += dt;
-                float rem = Mathf.Max(0.1f, 3.0f - _wrongSideTimer);
-                RegisterAheadAlert($"！ 右側逆走中（あと {rem:0.0}秒 で違反）— 左の青いレーンへ戻ろう！", AlertTone.Danger, 0.3f);
-                if (_wrongSideTimer > 3.0f)
+                float rem = Mathf.Max(0.1f, 3.2f - _wrongSideTimer);
+                RegisterAheadAlert($"！ 右側逆走中（あと {rem:0.0}秒 で違反）— 左車線へ戻ろう！", AlertTone.Danger, 0.3f);
+                if (_wrongSideTimer > 3.2f)
                 {
                     _wrongSideTimer = 0f;
                     ReportViolation(ViolationType.WrongSide, player.transform.position);
@@ -203,7 +214,7 @@ namespace Cyclaw
                 _wrongSideTimer = Mathf.Max(0f, _wrongSideTimer - dt * 1.5f);
             }
 
-            // 2) Sidewalk fast speed check WITH clear warning!
+            // 2) Sidewalk fast speed check WITH clear warning! (ONLY when physically on a sidewalk mesh!)
             if (IsSidewalkNow && !player.IsDismounted && !player.IsCrawling && player.CurrentSpeed > 4.8f)
             {
                 _sidewalkFastTimer += dt;
@@ -356,6 +367,7 @@ namespace Cyclaw
 
             ApplyAtmosphere(stage.isNightMode);
             SpawnStageActors(stage);
+            navGuide?.RebuildGroundChevrons();
 
             if (player != null && mapAnchor != null)
             {
@@ -378,21 +390,16 @@ namespace Cyclaw
 
             if (mapAnchor == null || mapAnchor.ActiveStageSpine.Count < 2) return;
 
-            // 1) Goal Arch at the exact stage landmark
-            Vector3 goalPos = mapAnchor.ActiveGoalPosition;
-            Vector3 goalFwd = (mapAnchor.ActiveStageSpine[mapAnchor.ActiveStageSpine.Count - 1] -
-                               mapAnchor.ActiveStageSpine[Mathf.Max(0, mapAnchor.ActiveStageSpine.Count - 2)]);
-            goalFwd.y = 0f;
-            if (goalFwd.sqrMagnitude < 0.01f) goalFwd = mapAnchor.CampusForward;
+            // 1) Goal Arch at the exact stage landmark (right on the real road left lane!)
             var goalGo = new GameObject("StageGoalArch");
             goalGo.transform.SetParent(_stageActorsRoot, false);
-            goalGo.AddComponent<StageGoalArch>().Setup(goalPos, goalFwd.normalized, player, this);
+            goalGo.AddComponent<StageGoalArch>().Setup(mapAnchor.ActiveGoalPosition, mapAnchor.ActiveGoalForward, player, this);
 
-            // 2) Stop Signs (一時停止)
-            float[] stopFracs = stage.index == 0 ? new[] { 0.45f, 0.78f } : new[] { 0.22f, 0.56f, 0.82f };
+            // 2) Stop Signs (一時停止) — placed dead-center on the legal LEFT riding lane!
+            float[] stopFracs = stage.index == 0 ? new[] { 0.48f, 0.80f } : new[] { 0.24f, 0.58f, 0.82f };
             foreach (float f in stopFracs)
             {
-                Vector3 pos = mapAnchor.SampleSpineAt(f, out Vector3 fwd);
+                Vector3 pos = mapAnchor.SampleSpineAt(f, out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
                 var go = new GameObject("StopSign_" + f.ToString("0.00"));
                 go.transform.SetParent(_stageActorsRoot, false);
                 go.transform.position = pos;
@@ -400,45 +407,44 @@ namespace Cyclaw
                 go.AddComponent<StopSignZone>().Setup(player, this);
             }
 
-            // 3) Traffic Signals (Always visible right over the blue bike lane!)
+            // 3) Traffic Signals — centered RIGHT OVER the legal LEFT riding lane!
             float[] sigFracs = stage.hasComplexIntersections
-                ? new[] { 0.30f, 0.62f, 0.88f }
-                : new[] { 0.24f, 0.62f };
+                ? new[] { 0.32f, 0.64f, 0.88f }
+                : new[] { 0.22f, 0.64f };
             for (int i = 0; i < sigFracs.Length; i++)
             {
-                Vector3 pos = mapAnchor.SampleSpineAt(sigFracs[i], out Vector3 fwd);
+                Vector3 pos = mapAnchor.SampleSpineAt(sigFracs[i], out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
                 var go = new GameObject("TrafficSignal_" + i);
                 go.transform.SetParent(_stageActorsRoot, false);
                 go.transform.position = pos;
                 go.transform.rotation = Quaternion.LookRotation(fwd, Vector3.up);
                 bool troll = stage.hasComplexIntersections && i == 1;
-                // First signal starts near Yellow/Red so player immediately sees glowing lights ahead!
                 float offset = (i == 0) ? 7.2f : (i * 5.0f);
                 go.AddComponent<TrafficSignalZone>().Setup(player, this, troll, offset);
             }
 
-            // 4) Crosswalk Pedestrians & School Kids
-            float[] pedFracs = stage.index == 0 ? new[] { 0.42f, 0.78f } : new[] { 0.28f, 0.48f, 0.72f, 0.90f };
+            // 4) Crosswalk Pedestrians & School Kids (crossing across the true road centerline!)
+            float[] pedFracs = stage.index == 0 ? new[] { 0.36f, 0.72f } : new[] { 0.28f, 0.48f, 0.72f, 0.90f };
             for (int i = 0; i < pedFracs.Length; i++)
             {
-                Vector3 pos = mapAnchor.SampleSpineAt(pedFracs[i], out Vector3 fwd);
+                Vector3 pos = mapAnchor.SampleSpineAt(pedFracs[i], out Vector3 fwd, 0f);
                 Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
                 var go = new GameObject("Pedestrian_" + i);
                 go.transform.SetParent(_stageActorsRoot, false);
                 go.AddComponent<CrosswalkPedestrian>().Setup(
-                    pos - right * 6.0f,
-                    pos + right * 5.2f,
+                    pos - right * 6.2f,
+                    pos + right * 5.4f,
                     i % 2 == 1,
                     player, this);
             }
 
-            // 5) Koganei Stray Cat Gag Hazard
+            // 5) Koganei Stray Cat Gag Hazard (darting out from left curb across the left lane!)
             if (stage.hasGagHazards)
             {
-                float[] catFracs = stage.index >= 2 ? new[] { 0.25f, 0.66f } : new[] { 0.58f };
+                float[] catFracs = stage.index >= 2 ? new[] { 0.26f, 0.68f } : new[] { 0.56f };
                 foreach (float cf in catFracs)
                 {
-                    Vector3 pos = mapAnchor.SampleSpineAt(cf, out Vector3 fwd);
+                    Vector3 pos = mapAnchor.SampleSpineAt(cf, out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
                     Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
                     var go = new GameObject("KoganeiCat_" + cf.ToString("0.00"));
                     go.transform.SetParent(_stageActorsRoot, false);
@@ -446,38 +452,34 @@ namespace Cyclaw
                 }
             }
 
-            // 6) Traffic Cars & Koganei Police Patrol (Stage 2+ cars, Stage 4 Police Patrol!)
+            // 6) Traffic Cars & Koganei Police Patrol (on the oncoming RIGHT lane +2.8m from centerline!)
             if (stage.hasComplexIntersections || stage.hasPolicePatrol)
             {
-                Vector3 a = mapAnchor.SampleSpineAt(0.12f, out Vector3 fwdA);
-                Vector3 b = mapAnchor.SampleSpineAt(0.88f, out Vector3 fwdB);
-                Vector3 rA = Vector3.Cross(Vector3.up, fwdA).normalized;
-                Vector3 rB = Vector3.Cross(Vector3.up, fwdB).normalized;
+                Vector3 a = mapAnchor.SampleSpineAt(0.14f, out _, 2.8f);
+                Vector3 b = mapAnchor.SampleSpineAt(0.86f, out _, 2.8f);
 
-                // Oncoming lane (right side of our forward travel)
                 var car1 = new GameObject("TrafficCar_Oncoming");
                 car1.transform.SetParent(_stageActorsRoot, false);
-                car1.AddComponent<TrafficVehicle>().Setup(b + rB * 3.4f, a + rA * 3.4f, stage.hasPolicePatrol, 0.2f, player, this);
+                car1.AddComponent<TrafficVehicle>().Setup(b, a, stage.hasPolicePatrol, 0.2f, player, this);
 
                 if (stage.hasPolicePatrol)
                 {
                     var cop = new GameObject("KoganeiPolicePatrol");
                     cop.transform.SetParent(_stageActorsRoot, false);
-                    cop.AddComponent<TrafficVehicle>().Setup(a + rA * 3.4f, b + rB * 3.4f, true, 0.65f, player, this);
+                    cop.AddComponent<TrafficVehicle>().Setup(a, b, true, 0.65f, player, this);
                 }
             }
 
-            // 7) Night Streetlight Glow Pools along the route in Stage 3 Night Mode!
+            // 7) Night Streetlight Glow Pools along the left curb (-6.2m from centerline)!
             if (stage.isNightMode)
             {
                 for (int i = 1; i <= 10; i++)
                 {
                     float f = i / 11f;
-                    Vector3 pos = mapAnchor.SampleSpineAt(f, out Vector3 fwd);
-                    Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
+                    Vector3 pos = mapAnchor.SampleSpineAt(f, out _, -6.2f);
                     var lampGo = new GameObject("NightStreetLamp_" + i);
                     lampGo.transform.SetParent(_stageActorsRoot, false);
-                    lampGo.transform.position = pos - right * 6.5f + Vector3.up * 5.8f;
+                    lampGo.transform.position = pos + Vector3.up * 5.8f;
 
                     var ptLight = lampGo.AddComponent<Light>();
                     ptLight.type = LightType.Point;
