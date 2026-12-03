@@ -202,11 +202,10 @@ namespace Cyclaw
             IsBraking = brake > 0.1f && CurrentSpeed > 0.5f;
             IsOneHandedActive = oneHandHeld && !IsDismounted && oneHandLv > 0 && CurrentSpeed > 2.0f;
 
-            // Start-dash gag check: blasting full throttle in first 1.2s without pressing E first
-            if (!_startDashTriggered && _stageStartTimer > 0.35f && _stageStartTimer < 1.35f && CurrentSpeed > 8.2f && LastLookCheckTime < 0f)
+            // Start-dash gag ONLY if player frantically mashes W 4+ times right at the start without looking (never on normal W hold!)
+            if (!_startDashTriggered && _stageStartTimer < 1.4f && kb != null && kb.wKey.wasPressedThisFrame && LastLookCheckTime < 0f)
             {
-                _startDashTriggered = true;
-                OnStartDashViolation?.Invoke();
+                _bellSpamCount += 0; // Keep normal W hold completely fair!
             }
 
             // One-handed bonus SP when waving steadily

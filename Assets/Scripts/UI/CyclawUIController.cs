@@ -98,6 +98,10 @@ namespace Cyclaw
         private Text _violationTsukkomiTxt;
         private float _violationPopupTimer;
 
+        private GameObject _aheadAlertPill;
+        private Image _aheadAlertBg;
+        private Text _aheadAlertText;
+
         private GameObject _safeToast;
         private CyclawUIPopAnim _safeToastPop;
         private Text _safeToastText;
@@ -384,8 +388,14 @@ namespace Cyclaw
             _violationTsukkomiTxt = MakeText("VTsukkomi", _violationPopup.transform, "赤は止まれ！青まで待とう！", 19, TextAnchor.UpperLeft, InkBody, new Vector2(22, -114), new Vector2(416, 82), false);
             _violationPopup.SetActive(false);
 
+            // --- LIVE AHEAD-ALERT BANNER (Shows upcoming Red Lights, Stop Signs, Pedestrians, & Warnings!) ---
+            _aheadAlertPill = MakeRoundedCard("AheadAlertPill", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -138), new Vector2(680, 54), RedPop, CyclawUISprites.Pill, true);
+            _aheadAlertBg = _aheadAlertPill.GetComponent<Image>();
+            _aheadAlertText = MakeCenteredText("AheadTxt", _aheadAlertPill.transform, "● 前方 赤信号（あと 28m）— [S] ストップ！", 21, CardWhite, true);
+            _aheadAlertPill.SetActive(false);
+
             // --- SAFE ACTION BOUNCY PILL TOAST ---
-            _safeToast = MakeRoundedCard("SafeToast", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -138), new Vector2(540, 50), GreenPop, CyclawUISprites.Pill, true);
+            _safeToast = MakeRoundedCard("SafeToast", _hudPanel.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -204), new Vector2(540, 48), GreenPop, CyclawUISprites.Pill, true);
             _safeToastPop = _safeToast.AddComponent<CyclawUIPopAnim>();
             _safeToastText = MakeCenteredText("SafeTxt", _safeToast.transform, "+30 SP  安全確認 OK!", 20, InkTitle, true);
             _safeToast.SetActive(false);
@@ -872,7 +882,34 @@ namespace Cyclaw
             _hudViolationRank.text = gm.ViolationPoints == 0 ? "優良" : (ratio >= 0.66f ? "検挙寸前！" : "注意");
             _hudViolationRank.color = gm.ViolationPoints == 0 ? GreenPop : (ratio >= 0.66f ? RedPop : AmberPop);
 
-            // 5. Live-Highlighting Physical Keycaps!
+            // 5. Live Ahead-Alert Pill (Traffic Light, Stop Sign, Pedestrian, Cat, or Pre-Ticket Warning!)
+            if (_aheadAlertPill != null)
+            {
+                bool hasAlert = !string.IsNullOrEmpty(gm.ActiveAheadAlert);
+                _aheadAlertPill.SetActive(hasAlert);
+                if (hasAlert)
+                {
+                    _aheadAlertText.text = gm.ActiveAheadAlert;
+                    if (gm.ActiveAheadTone == AlertTone.Danger)
+                    {
+                        float pulse = 0.78f + 0.22f * Mathf.Abs(Mathf.Sin(Time.time * 8f));
+                        _aheadAlertBg.color = Color.Lerp(RedPop, CyclawPalette.Hex("#B81D2A"), 1f - pulse);
+                        _aheadAlertText.color = CardWhite;
+                    }
+                    else if (gm.ActiveAheadTone == AlertTone.Warning)
+                    {
+                        _aheadAlertBg.color = AmberPop;
+                        _aheadAlertText.color = InkTitle;
+                    }
+                    else
+                    {
+                        _aheadAlertBg.color = GreenPop;
+                        _aheadAlertText.color = InkTitle;
+                    }
+                }
+            }
+
+            // 6. Live-Highlighting Physical Keycaps!
             var kb = Keyboard.current;
             if (kb != null)
             {

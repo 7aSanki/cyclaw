@@ -6,6 +6,8 @@ using UnityEngine.Rendering.Universal;
 
 namespace Cyclaw
 {
+    public enum AlertTone { Safe, Warning, Danger }
+
     public class RecordedViolation
     {
         public ViolationDef def;
@@ -45,6 +47,32 @@ namespace Cyclaw
         public string CurrentLaneStatusJp { get; private set; } = "左側通行 OK";
         public bool IsWrongSideNow { get; private set; }
         public bool IsSidewalkNow { get; private set; }
+
+        // Live Ahead-Alert double buffer (read by HUD so player ALWAYS knows what's coming!)
+        public string ActiveAheadAlert { get; private set; } = "";
+        public AlertTone ActiveAheadTone { get; private set; } = AlertTone.Safe;
+        private string _nextAlertText = "";
+        private AlertTone _nextAlertTone = AlertTone.Safe;
+        private float _nextAlertPriorityDist = float.MaxValue;
+
+        public void RegisterAheadAlert(string messageJp, AlertTone tone, float priorityDistance)
+        {
+            if (priorityDistance < _nextAlertPriorityDist)
+            {
+                _nextAlertPriorityDist = priorityDistance;
+                _nextAlertText = messageJp;
+                _nextAlertTone = tone;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            ActiveAheadAlert = _nextAlertText;
+            ActiveAheadTone = _nextAlertTone;
+            _nextAlertText = "";
+            _nextAlertTone = AlertTone.Safe;
+            _nextAlertPriorityDist = float.MaxValue;
+        }
 
         public readonly List<RecordedViolation> RunViolations = new List<RecordedViolation>();
 
@@ -137,11 +165,13 @@ namespace Cyclaw
                 new Vector3(player.transform.position.x, 0f, player.transform.position.z),
                 new Vector3(mapAnchor.ActiveGoalPosition.x, 0f, mapAnchor.ActiveGoalPosition.z));
 
-            // Japan Left-Side Traffic Rule:
-            // signedLateral > +2.6m = Right side of road (Wrong Side!)
-            // signedLateral < -5.8m = Sidewalk area!
-            IsWrongSideNow = signedLateral > 2.6f && player.CurrentSpeed > 1.8f && !player.IsDismounted;
-            IsSidewalkNow = signedLateral < -5.8f;
+            // Japan Left-Side Traffic Rule (relative to Stage 1-3 blue bike lane spine):
+            // signedLateral > +3.6m = crossed centerline into oncoming RIGHT traffic!
+            // signedLateral < -2.6m = rode up onto the gray sidewalk!
+            float wrongSideLimit = CurrentStageIndex == 3 ? 2.4f : 3.6f;
+            float sidewalkLimit = CurrentStageIndex == 3 ? -5.8f : -2.6f;
+            IsWrongSideNow = signedLateral > wrongSideLimit && player.CurrentSpeed > 1.8f && !player.IsDismounted;
+            IsSidewalkNow = signedLateral < sidewalkLimit;
 
             if (player.IsDismounted)
                 CurrentLaneStatusJp = "押し歩き中（安全）";
@@ -156,11 +186,13 @@ namespace Cyclaw
             else
                 CurrentLaneStatusJp = "左側通行 OK";
 
-            // 1) Wrong-side continuous check
+            // 1) Wrong-side continuous check WITH clear pre-ticket countdown alert!
             if (IsWrongSideNow)
             {
                 _wrongSideTimer += dt;
-                if (_wrongSideTimer > 2.4f)
+                float rem = Mathf.Max(0.1f, 3.0f - _wrongSideTimer);
+                RegisterAheadAlert($"！ 右側逆走中（あと {rem:0.0}秒 で違反）— 左の青いレーンへ戻ろう！", AlertTone.Danger, 0.3f);
+                if (_wrongSideTimer > 3.0f)
                 {
                     _wrongSideTimer = 0f;
                     ReportViolation(ViolationType.WrongSide, player.transform.position);
@@ -171,11 +203,13 @@ namespace Cyclaw
                 _wrongSideTimer = Mathf.Max(0f, _wrongSideTimer - dt * 1.5f);
             }
 
-            // 2) Sidewalk fast speed check
-            if (IsSidewalkNow && !player.IsDismounted && !player.IsCrawling && player.CurrentSpeed > 4.6f)
+            // 2) Sidewalk fast speed check WITH clear warning!
+            if (IsSidewalkNow && !player.IsDismounted && !player.IsCrawling && player.CurrentSpeed > 4.8f)
             {
                 _sidewalkFastTimer += dt;
-                if (_sidewalkFastTimer > 2.0f)
+                float rem = Mathf.Max(0.1f, 2.8f - _sidewalkFastTimer);
+                RegisterAheadAlert($"！ 歩道でスピード出しすぎ（あと {rem:0.0}秒）— [Ctrl]徐行か車道へ！", AlertTone.Warning, 0.4f);
+                if (_sidewalkFastTimer > 2.8f)
                 {
                     _sidewalkFastTimer = 0f;
                     ReportViolation(ViolationType.SidewalkSpeed, player.transform.position);
@@ -186,11 +220,13 @@ namespace Cyclaw
                 _sidewalkFastTimer = Mathf.Max(0f, _sidewalkFastTimer - dt * 1.5f);
             }
 
-            // 3) Night Mode No-Headlight check!
+            // 3) Night Mode No-Headlight check WITH clear warning!
             if (CurrentStage.isNightMode && !player.IsHeadlightOn && player.CurrentSpeed > 1.8f)
             {
                 _noLightTimer += dt;
-                if (_noLightTimer > 3.2f)
+                float rem = Mathf.Max(0.1f, 3.8f - _noLightTimer);
+                RegisterAheadAlert($"！ 無灯火警告（あと {rem:0.0}秒 で青切符）— 今すぐ [L] ライトON！", AlertTone.Danger, 0.2f);
+                if (_noLightTimer > 3.8f)
                 {
                     _noLightTimer = 0f;
                     ReportViolation(ViolationType.NoHeadlight, player.transform.position);
@@ -353,7 +389,7 @@ namespace Cyclaw
             goalGo.AddComponent<StageGoalArch>().Setup(goalPos, goalFwd.normalized, player, this);
 
             // 2) Stop Signs (一時停止)
-            float[] stopFracs = stage.index == 0 ? new[] { 0.30f, 0.68f } : new[] { 0.20f, 0.55f, 0.80f };
+            float[] stopFracs = stage.index == 0 ? new[] { 0.45f, 0.78f } : new[] { 0.22f, 0.56f, 0.82f };
             foreach (float f in stopFracs)
             {
                 Vector3 pos = mapAnchor.SampleSpineAt(f, out Vector3 fwd);
@@ -364,10 +400,10 @@ namespace Cyclaw
                 go.AddComponent<StopSignZone>().Setup(player, this);
             }
 
-            // 3) Traffic Signals (Complex intersections unlocked from Stage 2+, 1 gentle one in Stage 1)
+            // 3) Traffic Signals (Always visible right over the blue bike lane!)
             float[] sigFracs = stage.hasComplexIntersections
-                ? new[] { 0.35f, 0.62f, 0.86f }
-                : new[] { 0.50f };
+                ? new[] { 0.30f, 0.62f, 0.88f }
+                : new[] { 0.24f, 0.62f };
             for (int i = 0; i < sigFracs.Length; i++)
             {
                 Vector3 pos = mapAnchor.SampleSpineAt(sigFracs[i], out Vector3 fwd);
@@ -376,7 +412,9 @@ namespace Cyclaw
                 go.transform.position = pos;
                 go.transform.rotation = Quaternion.LookRotation(fwd, Vector3.up);
                 bool troll = stage.hasComplexIntersections && i == 1;
-                go.AddComponent<TrafficSignalZone>().Setup(player, this, troll, i * 4.5f);
+                // First signal starts near Yellow/Red so player immediately sees glowing lights ahead!
+                float offset = (i == 0) ? 7.2f : (i * 5.0f);
+                go.AddComponent<TrafficSignalZone>().Setup(player, this, troll, offset);
             }
 
             // 4) Crosswalk Pedestrians & School Kids
