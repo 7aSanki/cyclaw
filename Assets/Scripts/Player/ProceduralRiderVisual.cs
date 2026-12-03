@@ -125,16 +125,16 @@ namespace Cyclaw
             lampObj.name = "BikeHeadlight";
             SafeDestroy(lampObj.GetComponent<Collider>());
             lampObj.transform.SetParent(lightParent, false);
-            lampObj.transform.localPosition = new Vector3(0f, 0.88f, 0.62f);
+            lampObj.transform.localPosition = new Vector3(0f, 0.68f, 0.36f);
             lampObj.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            lampObj.transform.localScale = new Vector3(0.10f, 0.06f, 0.10f);
+            lampObj.transform.localScale = new Vector3(0.08f, 0.05f, 0.08f);
             headlightLensRenderer = lampObj.GetComponent<Renderer>();
             headlightLensRenderer.sharedMaterial = CyclawPalette.GetLitMaterial("HeadlightLensOn", CyclawPalette.HeadlightWarm, 0.8f, 0.1f, CyclawPalette.HeadlightWarm * 2.2f);
             headlightMount = lampObj.transform;
 
             var spotGo = new GameObject("HeadlightSpot");
             spotGo.transform.SetParent(lightParent, false);
-            spotGo.transform.localPosition = new Vector3(0f, 0.90f, 0.70f);
+            spotGo.transform.localPosition = new Vector3(0f, 0.70f, 0.42f);
             spotGo.transform.localRotation = Quaternion.Euler(11f, 0f, 0f);
             headlightSpot = spotGo.AddComponent<Light>();
             headlightSpot.type = LightType.Spot;
@@ -149,8 +149,8 @@ namespace Cyclaw
             tail.name = "BikeTailLight";
             SafeDestroy(tail.GetComponent<Collider>());
             tail.transform.SetParent(lightParent, false);
-            tail.transform.localPosition = new Vector3(0f, 0.74f, -0.78f);
-            tail.transform.localScale = new Vector3(0.07f, 0.08f, 0.05f);
+            tail.transform.localPosition = new Vector3(0f, 0.64f, -0.34f);
+            tail.transform.localScale = new Vector3(0.06f, 0.07f, 0.04f);
             tail.GetComponent<Renderer>().sharedMaterial = CyclawPalette.GetLitMaterial("TailLightRed", CyclawPalette.DangerRed, 0.6f, 0f, CyclawPalette.DangerRed * 1.8f);
         }
 
@@ -159,7 +159,8 @@ namespace Cyclaw
             Transform riderParent = (bikeVisualRoot != null && bikeVisualRoot.parent != null) ? bikeVisualRoot.parent : transform;
             _riderRoot = new GameObject("HumanFallFlatRider").transform;
             _riderRoot.SetParent(riderParent, false);
-            _riderRoot.localPosition = new Vector3(0f, 0.80f, -0.18f);
+            _riderRoot.localPosition = new Vector3(0f, 0.68f, -0.16f);
+            _riderRoot.localScale = Vector3.one * 0.84f;
 
             Material matSkin = CyclawPalette.GetLitMaterial("RiderSkin", CyclawPalette.SkinWarm, 0.25f);
             Material matPants = CyclawPalette.GetLitMaterial("RiderPants", CyclawPalette.PantsNavy, 0.2f);
@@ -274,16 +275,17 @@ namespace Cyclaw
         {
             if (_riderRoot == null || _torsoPivot == null || _headPivot == null) return;
 
-            float wheelAngularDeg = (speedMps / 0.35f) * Mathf.Rad2Deg * dt;
-            if (frontWheel != null) frontWheel.Rotate(Vector3.forward, -wheelAngularDeg, Space.Self);
-            if (backWheel != null) backWheel.Rotate(Vector3.forward, -wheelAngularDeg, Space.Self);
+            float wheelAngularDeg = (speedMps / 0.24f) * Mathf.Rad2Deg * dt;
+            Vector3 axleAxis = transform.right;
+            if (frontWheel != null) frontWheel.Rotate(axleAxis, wheelAngularDeg, Space.World);
+            if (backWheel != null) backWheel.Rotate(axleAxis, wheelAngularDeg, Space.World);
 
             if (_wobbleTimer > 0f) _wobbleTimer = Mathf.Max(0f, _wobbleTimer - dt);
             float wobbleZ = _wobbleTimer > 0f ? Mathf.Sin(_wobbleTimer * 28f) * 16f * _wobbleTimer : 0f;
 
             Vector3 targetRiderPos = isDismounted
-                ? new Vector3(-0.56f, 0.72f, -0.05f)
-                : new Vector3(0f, 0.80f + Mathf.Sin(Time.time * 2.2f) * 0.015f, -0.18f);
+                ? new Vector3(-0.56f, 0.62f, -0.05f)
+                : new Vector3(0f, 0.68f + Mathf.Sin(Time.time * 2.2f) * 0.012f, -0.16f);
             _riderRoot.localPosition = Vector3.Lerp(_riderRoot.localPosition, targetRiderPos, dt * 10f);
 
             float torsoPitch = isDismounted ? 6f : (isBraking ? 8f : Mathf.Lerp(18f, 30f, Mathf.Clamp01(speedMps / 12f)));

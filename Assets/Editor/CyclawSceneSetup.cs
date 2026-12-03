@@ -97,10 +97,10 @@ namespace Cyclaw.EditorTools
                 var bikeInst = (GameObject)PrefabUtility.InstantiatePrefab(bikePrefab);
                 bikeInst.name = "BicycleModel";
                 bikeInst.transform.SetParent(tiltPivot, false);
-                // Orient imported bike so front wheel (-X in raw prefab) points straight +Z forward!
-                bikeInst.transform.localPosition = new Vector3(0f, 0.25f, 0f);
+                // Orient imported bike so front wheel (-X in raw prefab) points straight +Z forward and tires sit on asphalt!
+                bikeInst.transform.localPosition = new Vector3(0f, 0.19f, 0f);
                 bikeInst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-                bikeInst.transform.localScale = Vector3.one * 1.32f;
+                bikeInst.transform.localScale = Vector3.one * 1.65f;
                 bikeModelRoot = bikeInst.transform;
             }
             else
@@ -323,6 +323,10 @@ namespace Cyclaw.EditorTools
                         float smooth = lower.Contains("glass") || lower.Contains("window") || lower.Contains("water") ? 0.8f :
                                        lower.Contains("road") || lower.Contains("asphalt") ? 0.12f : 0.22f;
                         urpMat.SetFloat("_Smoothness", smooth);
+                        // Maya uses two-sided lighting by default, so enable RenderFace.Both (_Cull = 0)
+                        // so zero buildings or walls with inverted Maya normals ever look hollow in Unity!
+                        urpMat.SetFloat("_Cull", 0f);
+                        urpMat.doubleSidedGI = true;
                         EditorUtility.SetDirty(urpMat);
                         builtMats[cleanName] = urpMat;
                     }
