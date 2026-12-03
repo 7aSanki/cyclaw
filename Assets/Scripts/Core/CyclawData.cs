@@ -1,0 +1,510 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Cyclaw
+{
+    public enum GameState
+    {
+        Title,
+        Garage,
+        Playing,
+        Paused,
+        StageClear,
+        Busted
+    }
+
+    public enum ViolationType
+    {
+        RedLight,
+        StopSign,
+        WrongSide,
+        SidewalkSpeed,
+        NoHeadlight,
+        PedestrianObstruction,
+        PhoneDistraction,
+        BellAbuse,
+        Collision,
+        Zigzag,
+        StartDash
+    }
+
+    public enum CardTier
+    {
+        YellowWarning,  // 1 pt - 注意カード
+        BlueTicket,     // 2 pts - 青切符
+        RedViolation    // 3 pts - 赤切符級
+    }
+
+    [Serializable]
+    public class ViolationDef
+    {
+        public ViolationType type;
+        public string titleJp;
+        public int points;
+        public CardTier tier;
+        public int fineYen;
+        public string lawArticle;
+        public string tsukkomiJp;
+    }
+
+    [Serializable]
+    public class StageDef
+    {
+        public int index;
+        public string nameJp;
+        public string subtitleJp;
+        public string destinationJp;
+        public string targetLandmarkName;
+        public float approxDistanceMeters;
+        public float timeLimitSeconds;
+        public bool isNightMode;
+        public bool hasComplexIntersections;
+        public bool hasPolicePatrol;
+        public bool hasPhoneTemptation;
+        public bool hasGagHazards;
+        public int baseRewardSP;
+        public string unlockBannerJp;
+        public string descriptionJp;
+    }
+
+    [Serializable]
+    public class CharacterDef
+    {
+        public int id;
+        public string nameJp;
+        public string roleJp;
+        public string perkJp;
+        public int unlockCostSP;
+        public Color jacketColor;
+        public Color accentColor;
+        public float speedMult;
+        public float brakeMult;
+        public int bonusMaxViolationPts;
+        public float safePointMult;
+        public bool startsWithOneHandBonus;
+    }
+
+    public enum UpgradeType
+    {
+        LegStrength,     // 脚力アップ（速度・加速）
+        BrakeMastery,    // ブレーキ強化（急停止）
+        SafetyVision,    // 安全確認・視野拡大（左右確認ボーナス・検知距離）
+        OneHandedSkill,  // 片手運転（Qキー解放・スマホ回避＆お手振りボーナス）
+        LawShield        // 法令メンタル（違反許容上限UP・回復速度UP）
+    }
+
+    [Serializable]
+    public class UpgradeDef
+    {
+        public UpgradeType type;
+        public string nameJp;
+        public string descJp;
+        public int maxLevel;
+        public int baseCostSP;
+        public int costStepSP;
+    }
+
+    public static class CyclawDatabase
+    {
+        public static readonly Dictionary<ViolationType, ViolationDef> Violations = new Dictionary<ViolationType, ViolationDef>
+        {
+            [ViolationType.RedLight] = new ViolationDef
+            {
+                type = ViolationType.RedLight,
+                titleJp = "信号無視",
+                points = 3,
+                tier = CardTier.RedViolation,
+                fineYen = 6000,
+                lawArticle = "道路交通法 第7条",
+                tsukkomiJp = "赤は止まれって幼稚園から習ったでしょ！青まで待とう！"
+            },
+            [ViolationType.StopSign] = new ViolationDef
+            {
+                type = ViolationType.StopSign,
+                titleJp = "一時停止無視",
+                points = 2,
+                tier = CardTier.BlueTicket,
+                fineYen = 5000,
+                lawArticle = "道路交通法 第43条",
+                tsukkomiJp = "「止まれ」の前で完全停止＋Eキー左右確認が鉄則！"
+            },
+            [ViolationType.WrongSide] = new ViolationDef
+            {
+                type = ViolationType.WrongSide,
+                titleJp = "右側通行（逆走）",
+                points = 1,
+                tier = CardTier.YellowWarning,
+                fineYen = 6000,
+                lawArticle = "道路交通法 第17条・18条",
+                tsukkomiJp = "ここは日本！自転車は車道の『左側』を走るのがルール！"
+            },
+            [ViolationType.SidewalkSpeed] = new ViolationDef
+            {
+                type = ViolationType.SidewalkSpeed,
+                titleJp = "歩道の高速走行",
+                points = 1,
+                tier = CardTier.YellowWarning,
+                fineYen = 3000,
+                lawArticle = "道路交通法 第63条の4",
+                tsukkomiJp = "歩道は歩行者優先！Ctrlで徐行するかShiftで降りて押そう！"
+            },
+            [ViolationType.NoHeadlight] = new ViolationDef
+            {
+                type = ViolationType.NoHeadlight,
+                titleJp = "無灯火運転（夜間）",
+                points = 2,
+                tier = CardTier.BlueTicket,
+                fineYen = 5000,
+                lawArticle = "道路交通法 第52条",
+                tsukkomiJp = "忍者じゃないんだから夜はLキーでライト点けて！"
+            },
+            [ViolationType.PedestrianObstruction] = new ViolationDef
+            {
+                type = ViolationType.PedestrianObstruction,
+                titleJp = "横断歩道・歩行者妨害",
+                points = 2,
+                tier = CardTier.BlueTicket,
+                fineYen = 6000,
+                lawArticle = "道路交通法 第38条",
+                tsukkomiJp = "歩行者が渡ってるよ！徐行か一時停止で譲るのがスマート！"
+            },
+            [ViolationType.PhoneDistraction] = new ViolationDef
+            {
+                type = ViolationType.PhoneDistraction,
+                titleJp = "ながらスマホ運転",
+                points = 2,
+                tier = CardTier.BlueTicket,
+                fineYen = 12000,
+                lawArticle = "道路交通法 第71条（2026青切符重点）",
+                tsukkomiJp = "走行中のスマホ確認は超危険＆高額青切符！止まってから見よう！"
+            },
+            [ViolationType.BellAbuse] = new ViolationDef
+            {
+                type = ViolationType.BellAbuse,
+                titleJp = "ベルの乱用",
+                points = 1,
+                tier = CardTier.YellowWarning,
+                fineYen = 3000,
+                lawArticle = "道路交通法 第54条",
+                tsukkomiJp = "歩行者にチリンチリン連打はNG！危険回避の時だけ鳴らそう！"
+            },
+            [ViolationType.Collision] = new ViolationDef
+            {
+                type = ViolationType.Collision,
+                titleJp = "危険衝突（安全運転義務違反）",
+                points = 3,
+                tier = CardTier.RedViolation,
+                fineYen = 6000,
+                lawArticle = "道路交通法 第70条",
+                tsukkomiJp = "ぶつかったー！ブレーキと車間距離はしっかり確保して！"
+            },
+            [ViolationType.Zigzag] = new ViolationDef
+            {
+                type = ViolationType.Zigzag,
+                titleJp = "蛇行・ジグザグ運転",
+                points = 1,
+                tier = CardTier.YellowWarning,
+                fineYen = 3000,
+                lawArticle = "道路交通法 第70条",
+                tsukkomiJp = "F1のタイヤ温めじゃないんだから真っ直ぐ走って！"
+            },
+            [ViolationType.StartDash] = new ViolationDef
+            {
+                type = ViolationType.StartDash,
+                titleJp = "急発進（安全確認不足）",
+                points = 1,
+                tier = CardTier.YellowWarning,
+                fineYen = 3000,
+                lawArticle = "道路交通法 第70条",
+                tsukkomiJp = "スタートダッシュ決めたけど…安全確認ゼロで即アウト！"
+            }
+        };
+
+        public static readonly StageDef[] Stages = new[]
+        {
+            new StageDef
+            {
+                index = 0,
+                nameJp = "STAGE 1：ご近所デビュー",
+                subtitleJp = "東京工学院 → 丸源ラーメン前（ショート）",
+                destinationJp = "丸源ラーメン小金井店",
+                targetLandmarkName = "STAGE1_Landmark_MarugenRamen_RoadSign_Pole",
+                approxDistanceMeters = 330f,
+                timeLimitSeconds = 110f,
+                isNightMode = false,
+                hasComplexIntersections = false,
+                hasPolicePatrol = false,
+                hasPhoneTemptation = false,
+                hasGagHazards = true,
+                baseRewardSP = 120,
+                unlockBannerJp = "次ステージ解放：複雑な信号交差点＆ながらスマホ誘惑！",
+                descriptionJp = "学校周辺までの短距離コース。左側通行・一時停止（Eで左右確認）・飛び出し猫に注意！"
+            },
+            new StageDef
+            {
+                index = 1,
+                nameJp = "STAGE 2：東八交差点チャレンジ",
+                subtitleJp = "東京工学院 → ファミリーマート小金井店",
+                destinationJp = "ファミリーマート前",
+                targetLandmarkName = "STAGE1_Landmark_FamilyMart_Sign_Pole",
+                approxDistanceMeters = 600f,
+                timeLimitSeconds = 150f,
+                isNightMode = false,
+                hasComplexIntersections = true,
+                hasPolicePatrol = false,
+                hasPhoneTemptation = true,
+                hasGagHazards = true,
+                baseRewardSP = 200,
+                unlockBannerJp = "強制解放：夜モード（無灯火アウト＆街灯ライト）！",
+                descriptionJp = "複雑な信号交差点＆通行車両が解放！目の前で赤になる信号とスマホ通知の誘惑に耐えろ！"
+            },
+            new StageDef
+            {
+                index = 2,
+                nameJp = "STAGE 3：夜の小金井・マックへ急げ",
+                subtitleJp = "東京工学院 → マクドナルド小金井店（夜モード）",
+                destinationJp = "マクドナルド小金井店",
+                targetLandmarkName = "STAGE1_GOAL_McDonalds_Building",
+                approxDistanceMeters = 860f,
+                timeLimitSeconds = 185f,
+                isNightMode = true,
+                hasComplexIntersections = true,
+                hasPolicePatrol = false,
+                hasPhoneTemptation = true,
+                hasGagHazards = true,
+                baseRewardSP = 320,
+                unlockBannerJp = "最終試験解放：武蔵小金井駅ロータリー＆パトカー巡回！",
+                descriptionJp = "【夜モード強制解放】Lキーでライトを点灯しないと即・無灯火青切符！夜の小金井を安全走破！"
+            },
+            new StageDef
+            {
+                index = 3,
+                nameJp = "STAGE 4：最終試験・武蔵小金井駅",
+                subtitleJp = "東京工学院 → 武蔵小金井駅 南口ロータリー",
+                destinationJp = "武蔵小金井駅 南口",
+                targetLandmarkName = "Station_SouthRotary",
+                approxDistanceMeters = 1650f,
+                timeLimitSeconds = 290f,
+                isNightMode = false,
+                hasComplexIntersections = true,
+                hasPolicePatrol = true,
+                hasPhoneTemptation = true,
+                hasGagHazards = true,
+                baseRewardSP = 500,
+                unlockBannerJp = "全ステージ制覇！小金井・模範サイクルマスター！",
+                descriptionJp = "小金井街道を北上し駅ロータリーを目指す総仕上げ！パトカー巡回の中、違反ゼロを目指せ！"
+            }
+        };
+
+        public static readonly CharacterDef[] Characters = new[]
+        {
+            new CharacterDef
+            {
+                id = 0,
+                nameJp = "タクミ",
+                roleJp = "工学院の通学生",
+                perkJp = "バランス型：クセがなく扱いやすい基本ライダー",
+                unlockCostSP = 0,
+                jacketColor = CyclawPalette.CharTakumi,
+                accentColor = CyclawPalette.BrandCream,
+                speedMult = 1.0f,
+                brakeMult = 1.0f,
+                bonusMaxViolationPts = 0,
+                safePointMult = 1.0f,
+                startsWithOneHandBonus = false
+            },
+            new CharacterDef
+            {
+                id = 1,
+                nameJp = "ミサキ",
+                roleJp = "安全第一ライダー",
+                perkJp = "違反許容+1pt ＆ ブレーキ性能+20%（初心者に最強）",
+                unlockCostSP = 0,
+                jacketColor = CyclawPalette.CharMisaki,
+                accentColor = CyclawPalette.HelmetWhite,
+                speedMult = 0.96f,
+                brakeMult = 1.2f,
+                bonusMaxViolationPts = 1,
+                safePointMult = 1.15f,
+                startsWithOneHandBonus = false
+            },
+            new CharacterDef
+            {
+                id = 2,
+                nameJp = "ケンジ",
+                roleJp = "剛脚スプリンター",
+                perkJp = "最高速＆加速+18%（タイムアタック向け！止まりすぎ注意）",
+                unlockCostSP = 120,
+                jacketColor = CyclawPalette.CharKenji,
+                accentColor = CyclawPalette.AccentGold,
+                speedMult = 1.18f,
+                brakeMult = 0.95f,
+                bonusMaxViolationPts = 0,
+                safePointMult = 1.1f,
+                startsWithOneHandBonus = false
+            },
+            new CharacterDef
+            {
+                id = 3,
+                nameJp = "マスター・コガネイ",
+                roleJp = "伝説の法令遵守王",
+                perkJp = "安全ポイント+35% ＆ 最初から片手運転の達人！",
+                unlockCostSP = 280,
+                jacketColor = CyclawPalette.CharMaster,
+                accentColor = CyclawPalette.BrandBlue,
+                speedMult = 1.08f,
+                brakeMult = 1.15f,
+                bonusMaxViolationPts = 1,
+                safePointMult = 1.35f,
+                startsWithOneHandBonus = true
+            }
+        };
+
+        public static readonly UpgradeDef[] Upgrades = new[]
+        {
+            new UpgradeDef
+            {
+                type = UpgradeType.LegStrength,
+                nameJp = "脚力トレーニング",
+                descJp = "ペダル加速＆最高速アップ（Lv毎に+10%）",
+                maxLevel = 5,
+                baseCostSP = 60,
+                costStepSP = 55
+            },
+            new UpgradeDef
+            {
+                type = UpgradeType.BrakeMastery,
+                nameJp = "ブレーキパッド強化",
+                descJp = "制動力アップ！突然の赤信号や猫の飛び出しでもピタッと停止",
+                maxLevel = 5,
+                baseCostSP = 50,
+                costStepSP = 45
+            },
+            new UpgradeDef
+            {
+                type = UpgradeType.SafetyVision,
+                nameJp = "安全確認・視野Lv",
+                descJp = "Eキー左右確認の有効範囲＆獲得安全ポイント(SP)が大幅アップ",
+                maxLevel = 5,
+                baseCostSP = 55,
+                costStepSP = 50
+            },
+            new UpgradeDef
+            {
+                type = UpgradeType.OneHandedSkill,
+                nameJp = "片手運転マスター",
+                descJp = "Qキー解放！走行中に片手で挨拶ボーナス取得＆安定バランス",
+                maxLevel = 3,
+                baseCostSP = 90,
+                costStepSP = 80
+            },
+            new UpgradeDef
+            {
+                type = UpgradeType.LawShield,
+                nameJp = "優良ライダー免許",
+                descJp = "違反ポイント許容上限+1 ＆ 安全走行時のポイント回復速度UP",
+                maxLevel = 3,
+                baseCostSP = 100,
+                costStepSP = 95
+            }
+        };
+    }
+
+    public static class CyclawSave
+    {
+        private const string KeySP = "Cyclaw_SP";
+        private const string KeyUnlockedStage = "Cyclaw_UnlockedStage";
+        private const string KeySelectedChar = "Cyclaw_SelectedChar";
+        private const string KeyCharUnlockPrefix = "Cyclaw_CharUnlocked_";
+        private const string KeyUpgradePrefix = "Cyclaw_Upgrade_";
+        private const string KeyZeroBadgePrefix = "Cyclaw_ZeroBadge_";
+        private const string KeyBestTimePrefix = "Cyclaw_BestTime_";
+        private const string KeyLawSeenPrefix = "Cyclaw_LawSeen_";
+
+        public static int SafePoints
+        {
+            get => PlayerPrefs.GetInt(KeySP, 80); // Start with 80 SP so players can try an upgrade early!
+            set { PlayerPrefs.SetInt(KeySP, Mathf.Max(0, value)); PlayerPrefs.Save(); }
+        }
+
+        public static int HighestUnlockedStage
+        {
+            get => PlayerPrefs.GetInt(KeyUnlockedStage, 0);
+            set { PlayerPrefs.SetInt(KeyUnlockedStage, Mathf.Clamp(value, 0, CyclawDatabase.Stages.Length - 1)); PlayerPrefs.Save(); }
+        }
+
+        public static int SelectedCharacterId
+        {
+            get => PlayerPrefs.GetInt(KeySelectedChar, 0);
+            set { PlayerPrefs.SetInt(KeySelectedChar, Mathf.Clamp(value, 0, CyclawDatabase.Characters.Length - 1)); PlayerPrefs.Save(); }
+        }
+
+        public static bool IsCharacterUnlocked(int id)
+        {
+            if (id < 0 || id >= CyclawDatabase.Characters.Length) return false;
+            if (CyclawDatabase.Characters[id].unlockCostSP <= 0) return true;
+            return PlayerPrefs.GetInt(KeyCharUnlockPrefix + id, 0) == 1;
+        }
+
+        public static void UnlockCharacter(int id)
+        {
+            PlayerPrefs.SetInt(KeyCharUnlockPrefix + id, 1);
+            PlayerPrefs.Save();
+        }
+
+        public static int GetUpgradeLevel(UpgradeType t) => PlayerPrefs.GetInt(KeyUpgradePrefix + t, 0);
+
+        public static void SetUpgradeLevel(UpgradeType t, int lvl)
+        {
+            PlayerPrefs.SetInt(KeyUpgradePrefix + t, lvl);
+            PlayerPrefs.Save();
+        }
+
+        public static int GetUpgradeCost(UpgradeDef def)
+        {
+            int lvl = GetUpgradeLevel(def.type);
+            return def.baseCostSP + lvl * def.costStepSP;
+        }
+
+        public static bool HasZeroViolationBadge(int stageIdx) => PlayerPrefs.GetInt(KeyZeroBadgePrefix + stageIdx, 0) == 1;
+
+        public static void SetZeroViolationBadge(int stageIdx)
+        {
+            PlayerPrefs.SetInt(KeyZeroBadgePrefix + stageIdx, 1);
+            PlayerPrefs.Save();
+        }
+
+        public static float GetBestTime(int stageIdx) => PlayerPrefs.GetFloat(KeyBestTimePrefix + stageIdx, 0f);
+
+        public static void RecordBestTime(int stageIdx, float time)
+        {
+            float prev = GetBestTime(stageIdx);
+            if (prev <= 0.01f || time < prev)
+            {
+                PlayerPrefs.SetFloat(KeyBestTimePrefix + stageIdx, time);
+                PlayerPrefs.Save();
+            }
+        }
+
+        public static void MarkLawExperienced(ViolationType vt)
+        {
+            PlayerPrefs.SetInt(KeyLawSeenPrefix + vt, 1);
+            PlayerPrefs.Save();
+        }
+
+        public static int GetLawsExperiencedCount()
+        {
+            int c = 0;
+            foreach (ViolationType vt in Enum.GetValues(typeof(ViolationType)))
+                if (PlayerPrefs.GetInt(KeyLawSeenPrefix + vt, 0) == 1) c++;
+            return c;
+        }
+
+        public static CharacterDef GetCurrentCharacter()
+        {
+            int id = SelectedCharacterId;
+            return CyclawDatabase.Characters[Mathf.Clamp(id, 0, CyclawDatabase.Characters.Length - 1)];
+        }
+    }
+}
