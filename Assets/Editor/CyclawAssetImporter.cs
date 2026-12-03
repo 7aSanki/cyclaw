@@ -9,6 +9,17 @@ namespace Cyclaw.EditorTools
     /// </summary>
     public class CyclawAssetImporter : AssetPostprocessor
     {
+        private void OnPreprocessTexture()
+        {
+            if (!assetPath.Contains("/Resources/Cyclaw/UI/") || assetImporter is not TextureImporter t) return;
+            t.npotScale = TextureImporterNPOTScale.None;
+            t.mipmapEnabled = assetPath.Contains("/ic_") || assetPath.Contains("logo") || assetPath.Contains("stage_");
+            t.alphaIsTransparency = true;
+            t.wrapMode = UnityEngine.TextureWrapMode.Clamp;
+            t.textureCompression = TextureImporterCompression.CompressedHQ;
+            if (assetPath.Contains("plate")) t.textureCompression = TextureImporterCompression.Uncompressed;
+        }
+
         private void OnPreprocessModel()
         {
             var importer = assetImporter as ModelImporter;

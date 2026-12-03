@@ -11,15 +11,13 @@ namespace Cyclaw
     public class RecordedViolation
     {
         public ViolationDef def;
+        public int points;
         public float timestamp;
     }
 
     /// <summary>
-    /// Master controller for Cyclaw (サイクロー):
-    /// - Manages GameState (Title, Garage, Playing, Paused, StageClear, Busted)
-    /// - Runs GTA-style Violation Point & Card system (Yellow / Blue Ticket / Red Violation)
-    /// - Builds progressive Koganei stages (Campus -> Marugen -> FamilyMart -> McDonald's Night -> Musashi-Koganei Station)
-    /// - Handles Day/Night lighting, continuous law monitoring, phone distraction events, and incremental rewards.
+    /// Master controller for Cyclaw (サイクロー): game states, the violation point & card system, stage building
+    /// from StageLayout, continuous law monitoring, safe-riding combo, day/night atmosphere and rewards.
     /// </summary>
     public class CyclawGameManager : MonoBehaviour
     {
@@ -35,270 +33,264 @@ namespace Cyclaw
         public Volume globalVolume;
 
         public GameState State { get; private set; } = GameState.Title;
-        public int CurrentStageIndex { get; private set; } = 0;
+        public int CurrentStageIndex { get; private set; }
         public StageDef CurrentStage => CyclawDatabase.Stages[Mathf.Clamp(CurrentStageIndex, 0, CyclawDatabase.Stages.Length - 1)];
 
-        // Live Run State
+        // Live run state
         public int ViolationPoints { get; private set; }
         public int MaxViolationPoints { get; private set; } = 6;
         public int RunSafePointsEarned { get; private set; }
+        public int Combo { get; private set; }
+        public int BestCombo { get; private set; }
         public float StageElapsed { get; private set; }
         public float DistanceToGoal { get; private set; }
         public float Progress01 { get; private set; }
+        public float PlayerS { get; private set; }
+        public float PlayerLateral { get; private set; }
         public string CurrentLaneStatusJp { get; private set; } = "左側通行 OK";
+        public bool IsLaneBad { get; private set; }
         public bool IsWrongSideNow { get; private set; }
         public bool IsSidewalkNow { get; private set; }
+        public float CountdownLeft { get; private set; }
+        /// <summary>Traffic and people keep living behind the title and garage screens.</summary>
+        public bool WorldLive => State == GameState.Playing || State == GameState.Title || State == GameState.Garage;
+        public string ClearRank { get; private set; } = "B";
+        public readonly List<RecordedViolation> RunViolations = new List<RecordedViolation>();
 
-        // Live Ahead-Alert double buffer (read by HUD so player ALWAYS knows what's coming!)
+        // Ahead-alert double buffer: zones register during Update, the HUD reads last frame's closest one
         public string ActiveAheadAlert { get; private set; } = "";
         public AlertTone ActiveAheadTone { get; private set; } = AlertTone.Safe;
-        private string _nextAlertText = "";
-        private AlertTone _nextAlertTone = AlertTone.Safe;
-        private float _nextAlertPriorityDist = float.MaxValue;
+        private string _nextAlert = "";
+        private AlertTone _nextTone;
+        private float _nextPriority = float.MaxValue;
+
+        private Transform _actors;
+        private TrafficDirector _traffic;
+        private Material _daySky, _nightSky;
+        private VolumeProfile _profile;
+        private readonly List<Light> _lampPool = new List<Light>();
+        private readonly List<Renderer> _windowRenderers = new List<Renderer>();
+        private float _lampTimer;
+
+        private float _wrongSideTimer, _sidewalkTimer, _noLightTimer, _recoveryTimer;
+        private readonly Dictionary<ViolationType, float> _cooldowns = new Dictionary<ViolationType, float>();
+        private readonly HashSet<object> _signalled = new HashSet<object>();
+
+        public bool PhoneAlertActive { get; private set; }
+        private float _phoneCooldown, _phoneTimer;
 
         public void RegisterAheadAlert(string messageJp, AlertTone tone, float priorityDistance)
         {
-            if (priorityDistance < _nextAlertPriorityDist)
-            {
-                _nextAlertPriorityDist = priorityDistance;
-                _nextAlertText = messageJp;
-                _nextAlertTone = tone;
-            }
+            if (priorityDistance >= _nextPriority) return;
+            _nextPriority = priorityDistance;
+            _nextAlert = messageJp;
+            _nextTone = tone;
         }
 
         private void LateUpdate()
         {
-            ActiveAheadAlert = _nextAlertText;
-            ActiveAheadTone = _nextAlertTone;
-            _nextAlertText = "";
-            _nextAlertTone = AlertTone.Safe;
-            _nextAlertPriorityDist = float.MaxValue;
+            ActiveAheadAlert = _nextAlert;
+            ActiveAheadTone = _nextTone;
+            _nextAlert = "";
+            _nextTone = AlertTone.Safe;
+            _nextPriority = float.MaxValue;
         }
-
-        public readonly List<RecordedViolation> RunViolations = new List<RecordedViolation>();
-
-        private Transform _stageActorsRoot;
-        private Material _daySkyMat;
-        private Material _nightSkyMat;
-
-        // Continuous rule timers
-        private float _wrongSideTimer;
-        private float _sidewalkFastTimer;
-        private float _noLightTimer;
-        private float _cleanRidingRecoveryTimer;
-        private readonly Dictionary<ViolationType, float> _violationCooldowns = new Dictionary<ViolationType, float>();
-
-        // Phone distraction temptation
-        public bool PhoneAlertActive { get; private set; }
-        private float _phoneTriggerCooldown;
-        private float _phoneActiveTimer;
 
         private void Awake()
         {
             Instance = this;
+            if (Application.targetFrameRate < 0) QualitySettings.vSyncCount = 1;
+            Physics.IgnoreLayerCollision(CyclawLayers.Actor, CyclawLayers.Actor, true);
         }
 
         private void Start()
         {
-            if (mapAnchor != null && mapAnchor.mapRoot != null)
-                mapAnchor.Initialize(mapAnchor.mapRoot);
+            if (mapAnchor != null && mapAnchor.mapRoot != null) mapAnchor.Initialize(mapAnchor.mapRoot);
 
-            if (navGuide == null)
-            {
-                var navGo = new GameObject("NavigationGuide3D");
-                navGuide = navGo.AddComponent<NavigationGuide3D>();
-            }
+            if (navGuide == null) navGuide = new GameObject("NavigationGuide3D").AddComponent<NavigationGuide3D>();
             navGuide.player = player;
             navGuide.mapAnchor = mapAnchor;
 
-            _daySkyMat = CyclawPalette.CreateProceduralSkyMaterial(false);
-            _nightSkyMat = CyclawPalette.CreateProceduralSkyMaterial(true);
+            _daySky = CyclawPalette.CreateProceduralSkyMaterial(false);
+            _nightSky = CyclawPalette.CreateProceduralSkyMaterial(true);
+            if (globalVolume != null)
+            {
+                // Clone by hand so play mode never edits the profile asset
+                _profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                foreach (var c in globalVolume.sharedProfile.components) if (c != null) _profile.components.Add(Instantiate(c));
+                globalVolume.profile = _profile;
+            }
+            if (mapAnchor != null && mapAnchor.mapRoot != null)
+                foreach (var r in mapAnchor.mapRoot.GetComponentsInChildren<Renderer>())
+                    foreach (var m in r.sharedMaterials)
+                        if (m != null && (m.name.StartsWith("Mat_Tex_Bldg") || m.name.Contains("Window_DarkGlass") || m.name.Contains("Streetlight_Glass") || m.name.StartsWith("Mat_Sign_")))
+                        { _windowRenderers.Add(r); break; }
 
             if (player != null)
             {
-                player.OnSafetyLookPerformed += HandleSafetyLook;
+                player.OnSafetyLookPerformed += () => CyclawAudio.Instance?.PlayClick();
                 player.OnBellAbused += () => ReportViolation(ViolationType.BellAbuse, player.transform.position);
                 player.OnZigzagDetected += () => ReportViolation(ViolationType.Zigzag, player.transform.position);
-                player.OnStartDashViolation += () => ReportViolation(ViolationType.StartDash, player.transform.position);
-                player.OnOneHandedWaveBonus += () => AwardSafeBonus("片手運転スキル！地域の人に挨拶", 15);
+                player.OnSignalLocked += () => ShowHintToast("手信号はガレージで解放できるよ！");
+                player.OnCrashed += HandleCrash;
+                player.OnRecoverRequested += HandleRecover;
             }
 
-            // Prepare Stage 1 backdrop for the Title screen
-            PreviewStageBackdrop(0);
-            SetState(GameState.Title);
+            ReturnToTitle();
         }
 
         private void Update()
         {
-            var kb = Keyboard.current;
-            if (kb != null)
-            {
-                if (State == GameState.Playing)
-                {
-                    if (kb.rKey.wasPressedThisFrame)
-                    {
-                        StartStage(CurrentStageIndex);
-                        return;
-                    }
-                    if (kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame)
-                    {
-                        SetState(GameState.Paused);
-                        return;
-                    }
-                    if (PhoneAlertActive && kb.fKey.wasPressedThisFrame)
-                    {
-                        HandlePhoneCheckPressed();
-                    }
-                }
-                else if (State == GameState.Paused && (kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame))
-                {
-                    SetState(GameState.Playing);
-                    return;
-                }
-                else if ((State == GameState.Busted || State == GameState.StageClear) && kb.rKey.wasPressedThisFrame)
-                {
-                    StartStage(CurrentStageIndex);
-                    return;
-                }
-            }
-
+            if (HandleKeys()) return;
+            UpdateLamps();
+            if (State == GameState.Title) TitleRide(Time.deltaTime);
             if (State != GameState.Playing || player == null || mapAnchor == null) return;
 
             float dt = Time.deltaTime;
+            if (CountdownLeft > 0f)
+            {
+                int before = Mathf.CeilToInt(CountdownLeft);
+                CountdownLeft -= dt;
+                int now = Mathf.CeilToInt(CountdownLeft);
+                if (now != before)
+                {
+                    if (now > 0) { ui?.ShowBigText(now.ToString(), 0.8f); CyclawAudio.Instance?.PlayCount(false); }
+                    else { ui?.ShowBigText("しゅっぱつ！", 0.9f); CyclawAudio.Instance?.PlayCount(true); player.ControlsEnabled = true; }
+                }
+                TrackPlayer();
+                return;
+            }
+
+            if (_bustTimer > 0f)
+            {
+                _bustTimer -= Time.unscaledDeltaTime;
+                TrackPlayer();
+                if (_bustTimer <= 0f) TriggerBusted($"違反ポイントが {MaxViolationPoints}pt に到達");
+                return;
+            }
+
             StageElapsed += dt;
+            TrackPlayer();
+            if (player.IsCrashed) return;
 
-            // Update distance, true road-centerline lateral offset, and physical mesh surface under tires!
-            mapAnchor.EvaluateRoadPosition(player.transform.position, out float signedLateral, out float prog, out float distAlong, out _, out _);
-            RoadSurfaceKind surface = mapAnchor.DetectSurfaceUnderTires(player.transform.position);
+            MonitorLane(dt);
+            MonitorLight(dt);
+            if (CurrentStage.hasPhoneTemptation) UpdatePhone(dt);
+            player.SignalPose = navGuide.TurnAngle < -25f ? HandSignal.Left : navGuide.TurnAngle > 25f ? HandSignal.Right : HandSignal.Stop;
+            if (Mathf.Abs(navGuide.TurnAngle) > 25f) TryHandSignalBonus("turn" + Mathf.RoundToInt(PlayerS / 90f), player.SignalPose);
+
+            if (Mathf.Abs(navGuide.TurnAngle) > 25f && player.CurrentSpeed > 7f)
+                RegisterAheadAlert(navGuide.TurnAngle < 0f ? "左カーブ  [S] で減速してから曲がろう" : "右カーブ  [S] で減速してから曲がろう", AlertTone.Warning, 22f);
+
+            // Sustained clean riding slowly cools the gauge down
+            if (ViolationPoints > 0 && !IsLaneBad && player.CurrentSpeed > 1f)
+            {
+                _recoveryTimer += dt;
+                if (_recoveryTimer >= Mathf.Max(14f, 26f - CyclawSave.GetUpgradeLevel(UpgradeType.LawShield) * 4f))
+                {
+                    _recoveryTimer = 0f;
+                    ViolationPoints--;
+                    ui?.ShowSafeBonusToast("模範走行！ 違反ゲージ -1pt");
+                }
+            }
+
+            if (StageElapsed >= CurrentStage.timeLimitSeconds) TriggerBusted("時間切れ！  あせらず、でもムダなく走ろう");
+        }
+
+        private bool HandleKeys()
+        {
+            var kb = Keyboard.current;
+            if (kb == null) return false;
+            bool esc = kb.escapeKey.wasPressedThisFrame || kb.pKey.wasPressedThisFrame;
+            if (esc && ui != null && ui.HandleBack()) return true;
+            if (esc && State == GameState.Garage) { ReturnToTitle(); return true; }
+            if (State == GameState.Playing)
+            {
+                if (kb.rKey.wasPressedThisFrame) { StartStage(CurrentStageIndex); return true; }
+                if (esc) { SetState(GameState.Paused); return true; }
+                if (PhoneAlertActive && kb.fKey.wasPressedThisFrame) HandlePhoneCheckPressed();
+            }
+            else if (State == GameState.Paused && esc) { SetState(GameState.Playing); return true; }
+            else if ((State == GameState.Busted || State == GameState.StageClear || State == GameState.Paused) && kb.rKey.wasPressedThisFrame) { StartStage(CurrentStageIndex); return true; }
+            return false;
+        }
+
+        // ---------------------------------------------------------------- rules
+        private void TrackPlayer()
+        {
+            mapAnchor.EvaluateRoadPosition(player.transform.position, out float lat, out float prog, out float along, out _, out _);
+            PlayerLateral = lat;
+            PlayerS = along;
             Progress01 = prog;
-            DistanceToGoal = Mathf.Max(0f, mapAnchor.ActiveRouteLength - distAlong);
+            DistanceToGoal = Mathf.Max(0f, mapAnchor.ActiveRouteLength - 4f - along);
+        }
 
-            // Physically-grounded Japan Left-Side Rule (measured from real WHITE CENTERLINE = 0.0m):
-            // - Legal Left Lane + Blue Bike Lane: signedLateral in [-6.2m .. +1.2m] (or physically on BikeLane/Junction)
-            // - Wrong Side (Oncoming Right Lane): ONLY when > +1.2m past the white centerline on the road (never at Junctions!)
-            // - Sidewalk: ONLY when tires are physically on an actual Sidewalk mesh!
-            IsWrongSideNow = (surface != RoadSurfaceKind.Junction && surface != RoadSurfaceKind.BikeLane)
-                             && signedLateral > 1.25f && signedLateral < 7.0f
-                             && player.CurrentSpeed > 1.8f && !player.IsDismounted;
-            IsSidewalkNow = (surface == RoadSurfaceKind.Sidewalk);
+        private void MonitorLane(float dt)
+        {
+            RoadSurfaceKind surface = mapAnchor.DetectSurfaceUnderTires(player.transform.position);
+            float v = player.CurrentSpeed;
+            IsSidewalkNow = surface == RoadSurfaceKind.Sidewalk;
+            // White centreline = 0. Right half of the carriageway is oncoming traffic; junctions are never judged.
+            IsWrongSideNow = surface != RoadSurfaceKind.Junction && !IsSidewalkNow && PlayerLateral > 0.9f && PlayerLateral < 7f && v > 1.2f && !player.IsDismounted;
+            bool sidewalkFast = IsSidewalkNow && !player.IsDismounted && v > 2.9f;
+            IsLaneBad = IsWrongSideNow || sidewalkFast;
 
-            if (player.IsDismounted)
-                CurrentLaneStatusJp = "押し歩き OK";
-            else if (surface == RoadSurfaceKind.Junction)
-                CurrentLaneStatusJp = "交差点通過中";
-            else if (IsWrongSideNow)
-                CurrentLaneStatusJp = "！ 右側逆走注意";
-            else if (IsSidewalkNow)
-                CurrentLaneStatusJp = player.CurrentSpeed > 4.6f ? "！ 歩道徐行！" : "歩道徐行 OK";
-            else if (player.IsOneHandedActive)
-                CurrentLaneStatusJp = "片手スキル中";
-            else if (player.IsCrawling)
-                CurrentLaneStatusJp = "徐行 OK";
-            else
-                CurrentLaneStatusJp = "左側通行 OK";
+            if (player.IsDismounted) CurrentLaneStatusJp = "押し歩き＝歩行者";
+            else if (IsWrongSideNow) CurrentLaneStatusJp = "右側逆走！";
+            else if (sidewalkFast) CurrentLaneStatusJp = "歩道は徐行！";
+            else if (IsSidewalkNow) CurrentLaneStatusJp = "歩道 徐行中";
+            else if (surface == RoadSurfaceKind.Junction) CurrentLaneStatusJp = "交差点";
+            else if (player.IsOneHandedActive) CurrentLaneStatusJp = "手信号";
+            else if (player.IsCrawling) CurrentLaneStatusJp = "徐行中";
+            else if (PlayerLateral > -2.4f) CurrentLaneStatusJp = "もっと左端へ";
+            else CurrentLaneStatusJp = "左側通行 OK";
 
-            // 1) Wrong-side continuous check WITH clear pre-ticket countdown alert!
             if (IsWrongSideNow)
             {
                 _wrongSideTimer += dt;
-                float rem = Mathf.Max(0.1f, 3.2f - _wrongSideTimer);
-                RegisterAheadAlert($"！ 右側逆走中（あと {rem:0.0}秒 で違反）— 左車線へ戻ろう！", AlertTone.Danger, 0.3f);
-                if (_wrongSideTimer > 3.2f)
-                {
-                    _wrongSideTimer = 0f;
-                    ReportViolation(ViolationType.WrongSide, player.transform.position);
-                }
+                RegisterAheadAlert($"右側逆走中！  左車線へ戻ろう（あと {Mathf.Max(0.1f, 3f - _wrongSideTimer):0.0} 秒）", AlertTone.Danger, 0.3f);
+                if (_wrongSideTimer > 3f) { _wrongSideTimer = 0f; ReportViolation(ViolationType.WrongSide, player.transform.position); }
             }
-            else
-            {
-                _wrongSideTimer = Mathf.Max(0f, _wrongSideTimer - dt * 1.5f);
-            }
+            else _wrongSideTimer = Mathf.Max(0f, _wrongSideTimer - dt * 1.5f);
 
-            // 2) Sidewalk fast speed check WITH clear warning! (ONLY when physically on a sidewalk mesh!)
-            if (IsSidewalkNow && !player.IsDismounted && !player.IsCrawling && player.CurrentSpeed > 4.8f)
+            if (sidewalkFast)
             {
-                _sidewalkFastTimer += dt;
-                float rem = Mathf.Max(0.1f, 2.8f - _sidewalkFastTimer);
-                RegisterAheadAlert($"！ 歩道でスピード出しすぎ（あと {rem:0.0}秒）— [Ctrl]徐行か車道へ！", AlertTone.Warning, 0.4f);
-                if (_sidewalkFastTimer > 2.8f)
-                {
-                    _sidewalkFastTimer = 0f;
-                    ReportViolation(ViolationType.SidewalkSpeed, player.transform.position);
-                }
+                _sidewalkTimer += dt;
+                RegisterAheadAlert($"歩道は歩行者優先！  [Ctrl] 徐行 か 車道へ（あと {Mathf.Max(0.1f, 2.5f - _sidewalkTimer):0.0} 秒）", AlertTone.Warning, 0.4f);
+                if (_sidewalkTimer > 2.5f) { _sidewalkTimer = 0f; ReportViolation(ViolationType.SidewalkSpeed, player.transform.position); }
             }
-            else
-            {
-                _sidewalkFastTimer = Mathf.Max(0f, _sidewalkFastTimer - dt * 1.5f);
-            }
-
-            // 3) Night Mode No-Headlight check WITH clear warning!
-            if (CurrentStage.isNightMode && !player.IsHeadlightOn && player.CurrentSpeed > 1.8f)
-            {
-                _noLightTimer += dt;
-                float rem = Mathf.Max(0.1f, 3.8f - _noLightTimer);
-                RegisterAheadAlert($"！ 無灯火警告（あと {rem:0.0}秒 で青切符）— 今すぐ [L] ライトON！", AlertTone.Danger, 0.2f);
-                if (_noLightTimer > 3.8f)
-                {
-                    _noLightTimer = 0f;
-                    ReportViolation(ViolationType.NoHeadlight, player.transform.position);
-                }
-            }
-            else
-            {
-                _noLightTimer = Mathf.Max(0f, _noLightTimer - dt * 2f);
-            }
-
-            // 4) Phone Distraction Temptation (Stages 2–4)
-            if (CurrentStage.hasPhoneTemptation)
-            {
-                UpdatePhoneTemptation(dt);
-            }
-
-            // 5) GTA-style safe riding cooldown (gradually cools down 1 caution point after long spotless riding!)
-            if (ViolationPoints > 0 && !IsWrongSideNow && (!CurrentStage.isNightMode || player.IsHeadlightOn))
-            {
-                int shieldLv = CyclawSave.GetUpgradeLevel(UpgradeType.LawShield);
-                float recoverThreshold = Mathf.Max(14f, 26f - shieldLv * 4f);
-                _cleanRidingRecoveryTimer += dt;
-                if (_cleanRidingRecoveryTimer >= recoverThreshold)
-                {
-                    _cleanRidingRecoveryTimer = 0f;
-                    ViolationPoints = Mathf.Max(0, ViolationPoints - 1);
-                    ui?.ShowSafeBonusToast("模範走行ボーナス！違反ゲージ -1pt 回復");
-                }
-            }
-
-            // 6) Time limit check
-            if (StageElapsed >= CurrentStage.timeLimitSeconds)
-            {
-                TriggerBusted("制限時間オーバー！焦らず次こそ間に合わせよう！");
-            }
+            else _sidewalkTimer = Mathf.Max(0f, _sidewalkTimer - dt * 1.5f);
         }
 
-        private void UpdatePhoneTemptation(float dt)
+        private void MonitorLight(float dt)
+        {
+            if (CurrentStage.isNightMode && !player.IsHeadlightOn && player.CurrentSpeed > 1.2f && !player.IsDismounted)
+            {
+                _noLightTimer += dt;
+                RegisterAheadAlert($"無灯火！  [L] でライト点灯（あと {Mathf.Max(0.1f, 4f - _noLightTimer):0.0} 秒）", AlertTone.Danger, 0.2f);
+                if (_noLightTimer > 4f) { _noLightTimer = 0f; ReportViolation(ViolationType.NoHeadlight, player.transform.position); }
+            }
+            else _noLightTimer = Mathf.Max(0f, _noLightTimer - dt * 2f);
+        }
+
+        private void UpdatePhone(float dt)
         {
             if (PhoneAlertActive)
             {
-                _phoneActiveTimer -= dt;
-                if (_phoneActiveTimer <= 0f)
-                {
-                    PhoneAlertActive = false;
-                    ui?.SetPhonePopupVisible(false);
-                    AwardSafeBonus("スマホ通知を無視して運転集中！", 20);
-                }
+                _phoneTimer -= dt;
+                if (_phoneTimer > 0f) return;
+                PhoneAlertActive = false;
+                ui?.SetPhonePopupVisible(false);
+                AwardSafeBonus("スマホより前方注意！", 20);
+                return;
             }
-            else
-            {
-                _phoneTriggerCooldown -= dt;
-                if (_phoneTriggerCooldown <= 0f && player.CurrentSpeed > 3.0f && StageElapsed > 10f)
-                {
-                    PhoneAlertActive = true;
-                    _phoneActiveTimer = 5.5f;
-                    _phoneTriggerCooldown = 26f;
-                    CyclawAudio.Instance?.PlayPhoneBuzz();
-                    ui?.SetPhonePopupVisible(true);
-                }
-            }
+            _phoneCooldown -= dt;
+            if (_phoneCooldown > 0f || player.CurrentSpeed < 3f || StageElapsed < 10f) return;
+            PhoneAlertActive = true;
+            _phoneTimer = 6f;
+            _phoneCooldown = 30f;
+            CyclawAudio.Instance?.PlayPhoneBuzz();
+            ui?.SetPhonePopupVisible(true);
         }
 
         public void HandlePhoneCheckPressed()
@@ -306,305 +298,288 @@ namespace Cyclaw
             if (!PhoneAlertActive) return;
             PhoneAlertActive = false;
             ui?.SetPhonePopupVisible(false);
-
-            if (player.CurrentSpeed < 0.7f || player.IsDismounted)
-            {
-                AwardSafeBonus("しっかり停止してスマホ確認！素晴らしい！", 35);
-            }
-            else
-            {
-                ReportViolation(ViolationType.PhoneDistraction, player.transform.position);
-            }
+            if (player.CurrentSpeed < 0.4f || player.IsDismounted) AwardSafeBonus("止まってからスマホ確認！", 35);
+            else ReportViolation(ViolationType.PhoneDistraction, player.transform.position);
         }
 
-        private void HandleSafetyLook()
+        /// <summary>道交法53条: signalling a stop or turn by hand. One bonus per place.</summary>
+        public void TryHandSignalBonus(object place, HandSignal kind)
+        {
+            if (!player.IsOneHandedActive || player.SignalPose != kind || !_signalled.Add(place)) return;
+            AwardSafeBonus(kind == HandSignal.Stop ? "手信号「停止」！" : kind == HandSignal.Left ? "手信号「左折」！" : "手信号「右折」！", 15);
+        }
+
+        private void HandleCrash(float impact, IRoadActor actor)
+        {
+            cameraRig?.TriggerShake(0.5f, 0.35f);
+            if (actor != null) ReportViolation(ViolationType.Collision, player.transform.position);
+            else { BreakCombo(); ui?.ShowBigText("ガッシャーン！", 1.1f); }
+        }
+
+        private void HandleRecover()
         {
             if (State != GameState.Playing) return;
-            int visionLv = CyclawSave.GetUpgradeLevel(UpgradeType.SafetyVision);
-            int sp = Mathf.RoundToInt((8 + visionLv * 3) * CyclawSave.GetCurrentCharacter().safePointMult);
-            AwardSafeBonus("左右確認 OK！", sp, quiet: true);
-        }
-
-        public void PreviewStageBackdrop(int stageIndex)
-        {
-            CurrentStageIndex = Mathf.Clamp(stageIndex, 0, CyclawDatabase.Stages.Length - 1);
-            StageDef stage = CurrentStage;
-            if (mapAnchor != null)
-                mapAnchor.BuildStageRoute(stage);
-
-            ApplyAtmosphere(stage.isNightMode);
-
-            if (player != null && mapAnchor != null)
+            float s = Mathf.Max(1f, PlayerS - 2f);
+            for (int i = 0; i < 8; i++)
             {
-                player.ResetForStage(mapAnchor.CampusSpawnPos, mapAnchor.CampusForward, stage.isNightMode);
-                player.ControlsEnabled = false;
-            }
-        }
-
-        public void StartStage(int stageIndex)
-        {
-            CurrentStageIndex = Mathf.Clamp(stageIndex, 0, CyclawDatabase.Stages.Length - 1);
-            StageDef stage = CurrentStage;
-
-            // Reset run state
-            ViolationPoints = 0;
-            CharacterDef ch = CyclawSave.GetCurrentCharacter();
-            MaxViolationPoints = 6 + ch.bonusMaxViolationPts + CyclawSave.GetUpgradeLevel(UpgradeType.LawShield);
-            RunSafePointsEarned = 0;
-            StageElapsed = 0f;
-            RunViolations.Clear();
-            _violationCooldowns.Clear();
-            _wrongSideTimer = 0f;
-            _sidewalkFastTimer = 0f;
-            _noLightTimer = 0f;
-            _cleanRidingRecoveryTimer = 0f;
-            PhoneAlertActive = false;
-            _phoneTriggerCooldown = 14f;
-            ui?.SetPhonePopupVisible(false);
-
-            if (mapAnchor != null)
-                mapAnchor.BuildStageRoute(stage);
-
-            ApplyAtmosphere(stage.isNightMode);
-            SpawnStageActors(stage);
-            navGuide?.RebuildGroundChevrons();
-
-            if (player != null && mapAnchor != null)
-            {
-                player.ResetForStage(mapAnchor.CampusSpawnPos, mapAnchor.CampusForward, stage.isNightMode);
-                player.ControlsEnabled = true;
-            }
-
-            SetState(GameState.Playing);
-
-            if (stage.isNightMode)
-                ShowHintToast("【夜モード解放】暗いぞ！今すぐ Lキー でライトを点灯しよう！");
-            else
-                ShowHintToast($"目的地：{stage.destinationJp}！左側通行＆一時停止はEで左右確認！");
-        }
-
-        private void SpawnStageActors(StageDef stage)
-        {
-            if (_stageActorsRoot != null) Destroy(_stageActorsRoot.gameObject);
-            _stageActorsRoot = new GameObject("StageActors_" + stage.index).transform;
-
-            if (mapAnchor == null || mapAnchor.ActiveStageSpine.Count < 2) return;
-
-            // 1) Goal Arch at the exact stage landmark (right on the real road left lane!)
-            var goalGo = new GameObject("StageGoalArch");
-            goalGo.transform.SetParent(_stageActorsRoot, false);
-            goalGo.AddComponent<StageGoalArch>().Setup(mapAnchor.ActiveGoalPosition, mapAnchor.ActiveGoalForward, player, this);
-
-            // 2) Stop Signs (一時停止) — placed dead-center on the legal LEFT riding lane!
-            float[] stopFracs = stage.index == 0 ? new[] { 0.48f, 0.80f } : new[] { 0.24f, 0.58f, 0.82f };
-            foreach (float f in stopFracs)
-            {
-                Vector3 pos = mapAnchor.SampleSpineAt(f, out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
-                var go = new GameObject("StopSign_" + f.ToString("0.00"));
-                go.transform.SetParent(_stageActorsRoot, false);
-                go.transform.position = pos;
-                go.transform.rotation = Quaternion.LookRotation(fwd, Vector3.up);
-                go.AddComponent<StopSignZone>().Setup(player, this);
-            }
-
-            // 3) Traffic Signals — centered RIGHT OVER the legal LEFT riding lane!
-            float[] sigFracs = stage.hasComplexIntersections
-                ? new[] { 0.32f, 0.64f, 0.88f }
-                : new[] { 0.22f, 0.64f };
-            for (int i = 0; i < sigFracs.Length; i++)
-            {
-                Vector3 pos = mapAnchor.SampleSpineAt(sigFracs[i], out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
-                var go = new GameObject("TrafficSignal_" + i);
-                go.transform.SetParent(_stageActorsRoot, false);
-                go.transform.position = pos;
-                go.transform.rotation = Quaternion.LookRotation(fwd, Vector3.up);
-                bool troll = stage.hasComplexIntersections && i == 1;
-                float offset = (i == 0) ? 7.2f : (i * 5.0f);
-                go.AddComponent<TrafficSignalZone>().Setup(player, this, troll, offset);
-            }
-
-            // 4) Crosswalk Pedestrians & School Kids (crossing across the true road centerline!)
-            float[] pedFracs = stage.index == 0 ? new[] { 0.36f, 0.72f } : new[] { 0.28f, 0.48f, 0.72f, 0.90f };
-            for (int i = 0; i < pedFracs.Length; i++)
-            {
-                Vector3 pos = mapAnchor.SampleSpineAt(pedFracs[i], out Vector3 fwd, 0f);
-                Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-                var go = new GameObject("Pedestrian_" + i);
-                go.transform.SetParent(_stageActorsRoot, false);
-                go.AddComponent<CrosswalkPedestrian>().Setup(
-                    pos - right * 6.2f,
-                    pos + right * 5.4f,
-                    i % 2 == 1,
-                    player, this);
-            }
-
-            // 5) Koganei Stray Cat Gag Hazard (darting out from left curb across the left lane!)
-            if (stage.hasGagHazards)
-            {
-                float[] catFracs = stage.index >= 2 ? new[] { 0.26f, 0.68f } : new[] { 0.56f };
-                foreach (float cf in catFracs)
+                Vector3 p = mapAnchor.SampleRouteByDistance(s, KoganeiMapAnchor.LeftLaneOffset, out Vector3 f);
+                if (!Physics.CheckCapsule(p + Vector3.up * 0.7f, p + Vector3.up * 1.4f, 0.4f, CyclawLayers.WorldMask | CyclawLayers.ActorMask) || i == 7)
                 {
-                    Vector3 pos = mapAnchor.SampleSpineAt(cf, out Vector3 fwd, KoganeiMapAnchor.LeftLaneOffset);
-                    Vector3 right = Vector3.Cross(Vector3.up, fwd).normalized;
-                    var go = new GameObject("KoganeiCat_" + cf.ToString("0.00"));
-                    go.transform.SetParent(_stageActorsRoot, false);
-                    go.AddComponent<KoganeiCatHazard>().Setup(pos, right, player, this);
+                    player.RecoverAt(p, f);
+                    return;
                 }
-            }
-
-            // 6) Traffic Cars & Koganei Police Patrol (on the oncoming RIGHT lane +2.8m from centerline!)
-            if (stage.hasComplexIntersections || stage.hasPolicePatrol)
-            {
-                Vector3 a = mapAnchor.SampleSpineAt(0.14f, out _, 2.8f);
-                Vector3 b = mapAnchor.SampleSpineAt(0.86f, out _, 2.8f);
-
-                var car1 = new GameObject("TrafficCar_Oncoming");
-                car1.transform.SetParent(_stageActorsRoot, false);
-                car1.AddComponent<TrafficVehicle>().Setup(b, a, stage.hasPolicePatrol, 0.2f, player, this);
-
-                if (stage.hasPolicePatrol)
-                {
-                    var cop = new GameObject("KoganeiPolicePatrol");
-                    cop.transform.SetParent(_stageActorsRoot, false);
-                    cop.AddComponent<TrafficVehicle>().Setup(a, b, true, 0.65f, player, this);
-                }
-            }
-
-            // 7) Night Streetlight Glow Pools along the left curb (-6.2m from centerline)!
-            if (stage.isNightMode)
-            {
-                for (int i = 1; i <= 10; i++)
-                {
-                    float f = i / 11f;
-                    Vector3 pos = mapAnchor.SampleSpineAt(f, out _, -6.2f);
-                    var lampGo = new GameObject("NightStreetLamp_" + i);
-                    lampGo.transform.SetParent(_stageActorsRoot, false);
-                    lampGo.transform.position = pos + Vector3.up * 5.8f;
-
-                    var ptLight = lampGo.AddComponent<Light>();
-                    ptLight.type = LightType.Point;
-                    ptLight.color = CyclawPalette.StreetLampAmber;
-                    ptLight.intensity = 18f;
-                    ptLight.range = 24f;
-                    ptLight.shadows = LightShadows.None;
-
-                    var bulb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    Destroy(bulb.GetComponent<Collider>());
-                    bulb.transform.SetParent(lampGo.transform, false);
-                    bulb.transform.localScale = Vector3.one * 0.45f;
-                    bulb.GetComponent<Renderer>().sharedMaterial = CyclawPalette.GetLitMaterial("LampGlow", CyclawPalette.StreetLampAmber, 0.4f, 0f, CyclawPalette.StreetLampAmber * 3.5f);
-                }
-            }
-        }
-
-        public void ApplyAtmosphere(bool nightMode)
-        {
-            if (directionalLight != null)
-            {
-                directionalLight.color = nightMode ? CyclawPalette.MoonCoolNight : CyclawPalette.SunWarmDay;
-                directionalLight.intensity = nightMode ? 0.32f : 1.25f;
-                directionalLight.transform.rotation = nightMode
-                    ? Quaternion.Euler(32f, -35f, 0f)
-                    : Quaternion.Euler(42f, -32f, 0f);
-            }
-
-            RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = nightMode ? CyclawPalette.AmbientSkyNight : CyclawPalette.AmbientSkyDay;
-            RenderSettings.ambientEquatorColor = nightMode ? CyclawPalette.AmbientEqNight : CyclawPalette.AmbientEqDay;
-            RenderSettings.ambientGroundColor = nightMode ? CyclawPalette.AmbientGroundNight : CyclawPalette.AmbientGroundDay;
-
-            RenderSettings.fog = true;
-            RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogColor = nightMode ? CyclawPalette.FogNight : CyclawPalette.FogDay;
-            RenderSettings.fogStartDistance = nightMode ? 28f : 120f;
-            RenderSettings.fogEndDistance = nightMode ? 175f : 520f;
-
-            Material sky = nightMode ? _nightSkyMat : _daySkyMat;
-            if (sky != null) RenderSettings.skybox = sky;
-            DynamicGI.UpdateEnvironment();
-
-            // Adjust URP Volume slightly for Night vs Day mood (safely using sharedProfile)
-            if (globalVolume != null && globalVolume.sharedProfile != null)
-            {
-                var prof = globalVolume.sharedProfile;
-                if (prof.TryGet<Bloom>(out var bloom) && bloom != null)
-                {
-                    bloom.intensity.value = nightMode ? 0.55f : 0.28f;
-                    bloom.threshold.value = nightMode ? 0.95f : 1.1f;
-                }
-                if (prof.TryGet<ColorAdjustments>(out var ca) && ca != null)
-                {
-                    ca.saturation.value = nightMode ? 4f : 10f;
-                    ca.contrast.value = nightMode ? 10f : 6f;
-                }
+                s = Mathf.Max(1f, s - 2.5f);
             }
         }
 
         public void ReportViolation(ViolationType type, Vector3 worldPos)
         {
-            if (State != GameState.Playing) return;
-
-            if (_violationCooldowns.TryGetValue(type, out float lastT) && Time.time - lastT < 3.5f)
-                return;
-            _violationCooldowns[type] = Time.time;
+            if (State != GameState.Playing || _bustTimer > 0f) return;
+            if (_cooldowns.TryGetValue(type, out float last) && Time.time - last < 3.5f) return;
+            _cooldowns[type] = Time.time;
 
             ViolationDef def = CyclawDatabase.Violations[type];
-            ViolationPoints += def.points;
-            _cleanRidingRecoveryTimer = 0f;
-            RunViolations.Add(new RecordedViolation { def = def, timestamp = StageElapsed });
+            int pts = def.points;
+            var cop = _traffic != null ? _traffic.NearestPolice(player.transform.position, 45f) : null;
+            if (cop != null)
+            {
+                pts++;
+                cop.Siren = 5f;
+                CyclawAudio.Instance?.PlaySiren(cop.transform.position);
+                ui?.ShowSafeBonusToast("パトカーの目の前で違反！ 現行犯 +1pt");
+            }
+            ViolationPoints += pts;
+            _recoveryTimer = 0f;
+            BreakCombo();
+            RunViolations.Add(new RecordedViolation { def = def, points = pts, timestamp = StageElapsed });
             CyclawSave.MarkLawExperienced(type);
 
-            // Law-themed comedy feedback (whistle, blue-ticket stamp, officer pop-in, bike wobble, camera shake!)
             CyclawAudio.Instance?.PlayViolationWhistle();
-            player?.TriggerViolationFeedback();
-            cameraRig?.TriggerShake(0.32f, 0.25f);
-            if (player != null)
-                LawPolicePopIn.SpawnAt(player.transform.position, player.transform.right, player.transform.forward);
+            player.TriggerViolationFeedback();
+            cameraRig?.TriggerShake(0.3f, 0.16f);
+            LawPolicePopIn.Spawn(this);
+            ui?.ShowViolationPopup(def, pts);
 
-            ui?.ShowViolationPopup(def);
-
-            if (ViolationPoints >= MaxViolationPoints)
+            if (ViolationPoints >= MaxViolationPoints && _bustTimer <= 0f)
             {
-                TriggerBusted($"違反ポイントが上限（{MaxViolationPoints}pt）を超えました！交通安全講習へGO！");
+                // Let the gag play out in slow motion before the result card covers it
+                _bustTimer = 1.7f;
+                Time.timeScale = 0.45f;
+                player.ControlsEnabled = false;
+                ui?.ShowBigText("アウト〜！", 1.6f);
             }
         }
 
-        public void AwardSafeBonus(string messageJp, int spAmount, bool quiet = false)
+        private void BreakCombo() { Combo = 0; }
+
+        public void AwardSafeBonus(string messageJp, int spAmount)
         {
-            if (State != GameState.Playing) return;
-            int scaled = Mathf.Max(1, Mathf.RoundToInt(spAmount * CyclawSave.GetCurrentCharacter().safePointMult));
+            if (State != GameState.Playing || _bustTimer > 0f) return;
+            Combo++;
+            BestCombo = Mathf.Max(BestCombo, Combo);
+            float mult = 1f + Mathf.Min(Combo - 1, 10) * 0.05f;
+            int scaled = Mathf.Max(1, Mathf.RoundToInt(spAmount * mult * CyclawSave.GetCurrentCharacter().safePointMult));
             RunSafePointsEarned += scaled;
             CyclawSave.SafePoints += scaled;
-            if (!quiet) CyclawAudio.Instance?.PlaySafeChime();
+            CyclawAudio.Instance?.PlaySafeChime(Combo);
+            player.riderVisual?.Cheer(1.1f);
             ui?.ShowSafeBonusToast($"+{scaled} SP  {messageJp}");
         }
 
-        public void ShowHintToast(string msg)
+        public void ShowHintToast(string msg) => ui?.ShowSafeBonusToast(msg);
+
+        // ---------------------------------------------------------------- stages
+        public void PreviewStageBackdrop(int stageIndex)
         {
-            ui?.ShowSafeBonusToast(msg);
+            CurrentStageIndex = Mathf.Clamp(stageIndex, 0, CyclawDatabase.Stages.Length - 1);
+            ClearActors();
+            if (mapAnchor != null) mapAnchor.BuildStageRoute(CurrentStage);
+            ApplyAtmosphere(CurrentStage.isNightMode);
+            if (player == null || mapAnchor == null) return;
+            player.ResetForStage(mapAnchor.CampusSpawnPos, mapAnchor.CampusForward, CurrentStage.isNightMode);
+            player.ControlsEnabled = false;
+            PlayerS = 0f;
         }
 
-        public void CompleteCurrentStage()
+        private void ClearActors()
         {
-            if (State != GameState.Playing) return;
+            if (_actors != null) Destroy(_actors.gameObject);
+            _actors = null; _traffic = null;
+            foreach (var o in FindObjectsByType<LawPolicePopIn>()) Destroy(o.gameObject);
+        }
 
-            StageDef st = CurrentStage;
-            bool zeroViolations = RunViolations.Count == 0;
-            int clearBonus = st.baseRewardSP + (zeroViolations ? 100 : 0);
-            clearBonus = Mathf.RoundToInt(clearBonus * CyclawSave.GetCurrentCharacter().safePointMult);
+        public void StartStage(int stageIndex)
+        {
+            PreviewStageBackdrop(stageIndex);
+            StageDef stage = CurrentStage;
+            ViolationPoints = 0;
+            MaxViolationPoints = 6 + CyclawSave.GetCurrentCharacter().bonusMaxViolationPts + CyclawSave.GetUpgradeLevel(UpgradeType.LawShield);
+            RunSafePointsEarned = Combo = BestCombo = 0;
+            StageElapsed = 0f;
+            RunViolations.Clear();
+            _cooldowns.Clear();
+            _signalled.Clear();
+            _wrongSideTimer = _sidewalkTimer = _noLightTimer = _recoveryTimer = 0f;
+            PhoneAlertActive = false;
+            _phoneCooldown = 14f;
+            IsLaneBad = IsWrongSideNow = IsSidewalkNow = false;
+            ui?.ResetRunPopups();
 
-            RunSafePointsEarned += clearBonus;
-            CyclawSave.SafePoints += clearBonus;
-            CyclawSave.RecordBestTime(st.index, StageElapsed);
-            if (zeroViolations) CyclawSave.SetZeroViolationBadge(st.index);
+            TrackPlayer();
+            SpawnStageActors(stage);
+            navGuide?.RebuildGroundChevrons();
+            CountdownLeft = 3.2f;
+            _bustTimer = 0f;
+            SetState(GameState.Playing);
+            player.ControlsEnabled = false;
+            cameraRig?.SnapBehind();
+            ShowHintToast(stage.isNightMode ? "夜だ！ 走る前に [L] でライト点灯" : $"目的地：{stage.destinationJp}");
+        }
 
-            // Unlock next progressive stage!
-            if (st.index + 1 < CyclawDatabase.Stages.Length && CyclawSave.HighestUnlockedStage < st.index + 1)
+        private void SpawnStageActors(StageDef stage, bool menu = false)
+        {
+            _actors = new GameObject("StageActors_" + stage.index).transform;
+            if (mapAnchor.ActiveStageSpine.Count < 2) return;
+            StageLayout layout = StageLayout.For(stage.index);
+            float goal = mapAnchor.ActiveRouteLength - 4f;
+
+            T Zone<T>(string n) where T : Component
             {
-                CyclawSave.HighestUnlockedStage = st.index + 1;
+                var g = new GameObject(n);
+                g.transform.SetParent(_actors, false);
+                return g.AddComponent<T>();
             }
 
+            if (menu) layout = StageLayout.ForMenu(layout);
+            else Zone<StageGoalArch>("Goal").Setup(this);
+            _traffic = Zone<TrafficDirector>("Traffic");
+            for (int i = 0; i < layout.signals.Count; i++)
+            {
+                // Junction lights just past the goal still run so the traffic there makes sense
+                if (layout.signals[i].stopS > goal + 25f) break;
+                var z = Zone<TrafficSignalZone>("Signal_" + i);
+                z.Setup(this, layout.signals[i], i * 6.5f + 2f);
+                _traffic.Signals.Add(z);
+            }
+            foreach (float s in layout.stops) if (s < goal - 12f) Zone<StopSignZone>("Stop_" + s).Setup(this, s);
+            int k = stage.index;
+            foreach (float s in layout.crossings)
+            {
+                if (s > goal - 12f) continue;
+                var z = Zone<CrosswalkZone>("Crosswalk_" + s);
+                z.Setup(this, s, k++);
+                _traffic.Crossings.Add(z);
+            }
+            foreach (float s in layout.cats) if (s < goal - 12f) Zone<KoganeiCatHazard>("Cat_" + s).Setup(this, s);
+            foreach (float s in layout.coneZones) if (s < goal - 25f) Zone<ConeZone>("Cones_" + s).Setup(this, s);
+            _traffic.Setup(this, layout, stage.hasPolicePatrol);
+
+            var people = new GameObject("Strollers").transform;
+            people.SetParent(_actors, false);
+            int n = Mathf.Clamp(Mathf.RoundToInt(goal / 30f), 10, 40);
+            for (int i = 0; i < n; i++)
+                CityPerson.SpawnStroller(people, this, 14f + i * (goal - 20f) / n, i % 3 == 0 ? 1f : -1f, stage.index * 100 + i);
+        }
+
+        // ---------------------------------------------------------------- atmosphere
+        public void ApplyAtmosphere(bool night)
+        {
+            if (directionalLight != null)
+            {
+                directionalLight.color = night ? CyclawPalette.MoonCoolNight : CyclawPalette.SunWarmDay;
+                directionalLight.intensity = night ? 0.75f : 2.15f;
+                directionalLight.shadowStrength = night ? 0.6f : 0.92f;
+                directionalLight.transform.rotation = night ? Quaternion.Euler(38f, 152f, 0f) : Quaternion.Euler(44f, 118f, 0f);
+            }
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = night ? CyclawPalette.AmbientSkyNight : CyclawPalette.AmbientSkyDay;
+            RenderSettings.ambientEquatorColor = night ? CyclawPalette.AmbientEqNight : CyclawPalette.AmbientEqDay;
+            RenderSettings.ambientGroundColor = night ? CyclawPalette.AmbientGroundNight : CyclawPalette.AmbientGroundDay;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogColor = night ? CyclawPalette.FogNight : CyclawPalette.FogDay;
+            RenderSettings.fogStartDistance = night ? 45f : 90f;
+            RenderSettings.fogEndDistance = night ? 360f : 620f;
+            Material sky = night ? _nightSky : _daySky;
+            if (sky != null) RenderSettings.skybox = sky;
+
+            var block = new MaterialPropertyBlock();
+            foreach (var r in _windowRenderers)
+            {
+                if (r == null) continue;
+                for (int i = 0; i < r.sharedMaterials.Length; i++)
+                {
+                    var m = r.sharedMaterials[i];
+                    if (m == null) continue;
+                    block.Clear();
+                    if (night)
+                    {
+                        Color e = m.name.Contains("Window_DarkGlass") ? new Color(0.50f, 0.36f, 0.18f)
+                            : m.name.Contains("Streetlight_Glass") ? CyclawPalette.StreetLampAmber * 4f
+                            : m.name.Contains("KaidoShops") ? Color.white * 0.75f : m.name.StartsWith("Mat_Sign_") ? Color.white * 1.1f : Color.white * 1.25f;
+                        block.SetColor("_EmissionColor", e);
+                    }
+                    r.SetPropertyBlock(night ? block : null, i);
+                }
+            }
+
+            if (_profile == null) return;
+            if (_profile.TryGet<Bloom>(out var bloom)) { bloom.intensity.value = night ? 0.7f : 0.22f; bloom.threshold.value = night ? 0.9f : 1.15f; }
+            if (_profile.TryGet<ColorAdjustments>(out var ca)) { ca.saturation.value = night ? 10f : 14f; ca.contrast.value = night ? 6f : 8f; ca.postExposure.value = night ? 0.25f : 0.05f; }
+            CyclawAudio.Instance?.SetNight(night);
+        }
+
+        // Real streetlight positions, lit by a small pool that follows the player
+        private float _bustTimer;
+
+        private void UpdateLamps()
+        {
+            bool night = CurrentStage.isNightMode;
+            _lampTimer -= Time.unscaledDeltaTime;
+            if (_lampTimer > 0f || mapAnchor == null || player == null) return;
+            _lampTimer = 0.4f;
+            const int pool = 14;
+            while (_lampPool.Count < pool)
+            {
+                var g = new GameObject("StreetLamp");
+                g.transform.SetParent(transform, false);
+                g.transform.rotation = Quaternion.Euler(90, 0, 0);
+                var l = g.AddComponent<Light>();
+                l.type = LightType.Spot; l.spotAngle = 128f; l.innerSpotAngle = 60f; l.range = 19f; l.intensity = 150f;
+                l.color = CyclawPalette.StreetLampAmber; l.shadows = LightShadows.None;
+                _lampPool.Add(l);
+            }
+            if (!night) { foreach (var l in _lampPool) l.enabled = false; return; }
+            Vector3 p = player.transform.position + player.transform.forward * 22f;
+            var near = new List<Vector3>(mapAnchor.lampPositions);
+            near.Sort((a, b) => (a - p).sqrMagnitude.CompareTo((b - p).sqrMagnitude));
+            for (int i = 0; i < pool; i++)
+            {
+                _lampPool[i].enabled = i < near.Count;
+                if (i < near.Count) _lampPool[i].transform.position = near[i];
+            }
+        }
+
+        // ---------------------------------------------------------------- flow
+        public void CompleteCurrentStage()
+        {
+            if (State != GameState.Playing || _bustTimer > 0f) return;
+            StageDef st = CurrentStage;
+            int pts = 0;
+            foreach (var v in RunViolations) pts += v.points;
+            float left = 1f - StageElapsed / st.timeLimitSeconds;
+            ClearRank = pts == 0 ? (left > 0.18f ? "S" : "A") : pts <= 2 ? "A" : pts <= 4 ? "B" : "C";
+            int bonus = st.baseRewardSP + (pts == 0 ? 100 : 0) + (ClearRank == "S" ? 50 : 0);
+            bonus = Mathf.RoundToInt(bonus * CyclawSave.GetCurrentCharacter().safePointMult);
+            RunSafePointsEarned += bonus;
+            CyclawSave.SafePoints += bonus;
+            CyclawSave.RecordBestTime(st.index, StageElapsed);
+            CyclawSave.RecordRank(st.index, ClearRank);
+            if (pts == 0) CyclawSave.SetZeroViolationBadge(st.index);
+            if (st.index + 1 < CyclawDatabase.Stages.Length && CyclawSave.HighestUnlockedStage < st.index + 1)
+                CyclawSave.HighestUnlockedStage = st.index + 1;
             CyclawAudio.Instance?.PlayStageClear();
+            player.riderVisual?.Cheer(60f);
             SetState(GameState.StageClear);
         }
 
@@ -618,28 +593,55 @@ namespace Cyclaw
         public void SetState(GameState newState)
         {
             State = newState;
-            bool playing = (newState == GameState.Playing);
-            if (player != null) player.ControlsEnabled = playing;
-            if (cameraRig != null) cameraRig.SetShowcaseMode(newState == GameState.Title || newState == GameState.Garage);
-            Time.timeScale = (newState == GameState.Paused) ? 0f : 1f;
+            bool playing = newState == GameState.Playing;
+            if (player != null) player.ControlsEnabled = playing && CountdownLeft <= 0f && _bustTimer <= 0f;
+            if (cameraRig != null) cameraRig.SetMode(newState);
+            Time.timeScale = newState == GameState.Paused ? 0f : _bustTimer > 0f ? 0.45f : 1f;
+            CyclawAudio.Instance?.SetMusic(newState);
             ui?.RefreshForState(newState);
+        }
+
+        // The menus are staged on the leafy stretch of Route 248, not at the bare campus gate
+        private const int MenuStage = 1;
+        private const float MenuFrom = 392f, MenuTo = 585f, GarageSpot = 420f;
+        private float _menuS;
+
+        private void BuildMenuWorld(float s)
+        {
+            Time.timeScale = 1f;
+            PreviewStageBackdrop(MenuStage);
+            PlayerS = _menuS = s;
+            SpawnStageActors(CurrentStage, true);
+            navGuide?.RebuildGroundChevrons();
+            Vector3 p = mapAnchor.SampleSlope(s, KoganeiMapAnchor.LeftLaneOffset, out Quaternion q);
+            player.ResetForStage(p, q * Vector3.forward, false);
+        }
+
+        private void TitleRide(float dt)
+        {
+            if (player == null || dt <= 0f) return;
+            _menuS += 4.6f * dt;
+            if (_menuS > MenuTo) _menuS = MenuFrom;
+            PlayerS = _menuS;
+            PlayerLateral = KoganeiMapAnchor.LeftLaneOffset;
+            player.RideCinematic(mapAnchor.SampleSlope(_menuS, PlayerLateral, out Quaternion q), q, 4.6f);
         }
 
         public void OpenGarage()
         {
+            BuildMenuWorld(GarageSpot);
             SetState(GameState.Garage);
         }
 
         public void ReturnToTitle()
         {
-            PreviewStageBackdrop(CurrentStageIndex);
+            BuildMenuWorld(MenuFrom + 6f);
             SetState(GameState.Title);
         }
 
         public void RefreshPlayerCharacterVisual()
         {
-            if (player != null && player.riderVisual != null)
-                player.riderVisual.ApplyCharacterAppearance(CyclawSave.GetCurrentCharacter());
+            if (player != null && player.riderVisual != null) player.riderVisual.ApplyCharacterAppearance(CyclawSave.GetCurrentCharacter());
         }
     }
 }

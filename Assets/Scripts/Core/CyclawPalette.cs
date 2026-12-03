@@ -14,23 +14,23 @@ namespace Cyclaw
         public static readonly Color SkyDayTop = Hex("#3A7BD5");
         public static readonly Color SkyDayHorizon = Hex("#D6ECFA");
         public static readonly Color SkyDayGround = Hex("#6B645A");
-        public static readonly Color FogDay = Hex("#CFE5F7");
+        public static readonly Color FogDay = Hex("#D3E9F8");
 
         public static readonly Color SkyNightTop = Hex("#0B1326");
         public static readonly Color SkyNightHorizon = Hex("#1C2D4F");
         public static readonly Color SkyNightGround = Hex("#121722");
-        public static readonly Color FogNight = Hex("#142038");
+        public static readonly Color FogNight = Hex("#34457F");
 
         // Lighting
-        public static readonly Color SunWarmDay = Hex("#FFF0D4");
-        public static readonly Color AmbientSkyDay = Hex("#8BBCE8");
-        public static readonly Color AmbientEqDay = Hex("#D6D2C9");
-        public static readonly Color AmbientGroundDay = Hex("#52483E");
+        public static readonly Color SunWarmDay = Hex("#FFEBC8");
+        public static readonly Color AmbientSkyDay = Hex("#7596C6");
+        public static readonly Color AmbientEqDay = Hex("#9DA2AB");
+        public static readonly Color AmbientGroundDay = Hex("#6B6055");
 
-        public static readonly Color MoonCoolNight = Hex("#7EA3E0");
-        public static readonly Color AmbientSkyNight = Hex("#243963");
-        public static readonly Color AmbientEqNight = Hex("#1A2640");
-        public static readonly Color AmbientGroundNight = Hex("#0D121F");
+        public static readonly Color MoonCoolNight = Hex("#9DB7FF");
+        public static readonly Color AmbientSkyNight = Hex("#4C62A8");
+        public static readonly Color AmbientEqNight = Hex("#3D4C84");
+        public static readonly Color AmbientGroundNight = Hex("#262E52");
 
         // Law & UI Brand Colors
         public static readonly Color BrandBlue = Hex("#1D6FE2");       // 青切符・メイン
@@ -75,7 +75,7 @@ namespace Cyclaw
         public static readonly Color CarSedanB = Hex("#C84B4B");
         public static readonly Color CarSedanC = Hex("#3B6C9E");
         public static readonly Color HeadlightWarm = Hex("#FFF4C2");
-        public static readonly Color StreetLampAmber = Hex("#FFB84D");
+        public static readonly Color StreetLampAmber = Hex("#FFC777");
 
         private static readonly Dictionary<string, Material> MatCache = new Dictionary<string, Material>();
         private static Shader _urpLit;
@@ -150,29 +150,61 @@ namespace Cyclaw
             return mat;
         }
 
+        private static Material _particle;
+        public static Material ParticleMaterial
+        {
+            get
+            {
+                if (_particle == null)
+                {
+                    _particle = new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit")) { name = "ConfettiMat" };
+                    _particle.SetFloat("_Cull", 0f);
+                }
+                return _particle;
+            }
+        }
+
+        /// <summary>Alpha-cut lit material for the sign / road-paint textures in Resources/Cyclaw.</summary>
+        public static Material GetTexturedMaterial(string texture, bool emissive = false)
+        {
+            string key = "Tex_" + texture + (emissive ? "_E" : "");
+            if (MatCache.TryGetValue(key, out Material cached) && cached != null) return cached;
+            var tex = Resources.Load<Texture2D>("Cyclaw/" + texture);
+            var mat = new Material(GetUrpLitShader()) { name = key };
+            mat.SetTexture("_BaseMap", tex);
+            mat.SetColor("_BaseColor", Color.white);
+            mat.SetFloat("_Smoothness", 0.1f);
+            mat.SetFloat("_Cull", 0f);
+            mat.SetFloat("_AlphaClip", 1f);
+            mat.SetFloat("_Cutoff", 0.5f);
+            mat.EnableKeyword("_ALPHATEST_ON");
+            mat.renderQueue = 2450;
+            if (emissive)
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetTexture("_EmissionMap", tex);
+                mat.SetColor("_EmissionColor", Color.white * 0.35f);
+            }
+            MatCache[key] = mat;
+            return mat;
+        }
+
         public static Material CreateProceduralSkyMaterial(bool night)
         {
-            Shader skyShader = Shader.Find("Skybox/Procedural");
-            if (skyShader == null) return null;
-            var mat = new Material(skyShader) { name = night ? "CyclawSkyNight" : "CyclawSkyDay" };
-            if (night)
-            {
-                mat.SetFloat("_SunSize", 0.02f);
-                mat.SetFloat("_SunSizeConvergence", 8f);
-                mat.SetFloat("_AtmosphereThickness", 0.35f);
-                mat.SetColor("_SkyTint", SkyNightTop);
-                mat.SetColor("_GroundColor", SkyNightGround);
-                mat.SetFloat("_Exposure", 0.32f);
-            }
-            else
-            {
-                mat.SetFloat("_SunSize", 0.045f);
-                mat.SetFloat("_SunSizeConvergence", 5f);
-                mat.SetFloat("_AtmosphereThickness", 0.85f);
-                mat.SetColor("_SkyTint", SkyDayTop);
-                mat.SetColor("_GroundColor", SkyDayGround);
-                mat.SetFloat("_Exposure", 1.15f);
-            }
+            Shader sky = Shader.Find("Cyclaw/Sky");
+            if (sky == null) return null;
+            var mat = new Material(sky) { name = night ? "CyclawSkyNight" : "CyclawSkyDay" };
+            if (!night) return mat; // shader defaults are the day look
+            mat.SetColor("_TopColor", Hex("#0C1B45"));
+            mat.SetColor("_MidColor", Hex("#233F86"));
+            mat.SetColor("_HorizonColor", Hex("#5F6FB4"));
+            mat.SetColor("_GroundColor", Hex("#1B2544"));
+            mat.SetColor("_CloudColor", Hex("#4A5C9C"));
+            mat.SetColor("_CloudShade", Hex("#2A3A72"));
+            mat.SetFloat("_CloudCover", 0.3f);
+            mat.SetColor("_SunColor", Hex("#FFF6D8"));
+            mat.SetFloat("_SunSize", 0.0011f);
+            mat.SetFloat("_Stars", 1f);
             return mat;
         }
     }

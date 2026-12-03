@@ -25,8 +25,7 @@ namespace Cyclaw
         PhoneDistraction,
         BellAbuse,
         Collision,
-        Zigzag,
-        StartDash
+        Zigzag
     }
 
     public enum CardTier
@@ -127,7 +126,7 @@ namespace Cyclaw
                 tier = CardTier.BlueTicket,
                 fineYen = 5000,
                 lawArticle = "道路交通法 第43条",
-                tsukkomiJp = "「止まれ」の前で完全停止＋Eキー左右確認が鉄則！"
+                tsukkomiJp = "徐行はセーフじゃない！停止線の手前でタイヤを完全に止めよう！"
             },
             [ViolationType.WrongSide] = new ViolationDef
             {
@@ -146,7 +145,7 @@ namespace Cyclaw
                 points = 1,
                 tier = CardTier.YellowWarning,
                 fineYen = 3000,
-                lawArticle = "道路交通法 第63条の4",
+                lawArticle = "道路交通法 第63条の4第2項",
                 tsukkomiJp = "歩道は歩行者優先！Ctrlで徐行するかShiftで降りて押そう！"
             },
             [ViolationType.NoHeadlight] = new ViolationDef
@@ -176,7 +175,7 @@ namespace Cyclaw
                 points = 2,
                 tier = CardTier.BlueTicket,
                 fineYen = 12000,
-                lawArticle = "道路交通法 第71条（2026青切符重点）",
+                lawArticle = "道路交通法 第71条第5号の5",
                 tsukkomiJp = "走行中のスマホ確認は超危険＆高額青切符！止まってから見よう！"
             },
             [ViolationType.BellAbuse] = new ViolationDef
@@ -202,22 +201,12 @@ namespace Cyclaw
             [ViolationType.Zigzag] = new ViolationDef
             {
                 type = ViolationType.Zigzag,
-                titleJp = "蛇行・ジグザグ運転",
+                titleJp = "蛇行運転（安全運転義務違反）",
                 points = 1,
                 tier = CardTier.YellowWarning,
-                fineYen = 3000,
+                fineYen = 6000,
                 lawArticle = "道路交通法 第70条",
                 tsukkomiJp = "F1のタイヤ温めじゃないんだから真っ直ぐ走って！"
-            },
-            [ViolationType.StartDash] = new ViolationDef
-            {
-                type = ViolationType.StartDash,
-                titleJp = "急発進（安全確認不足）",
-                points = 1,
-                tier = CardTier.YellowWarning,
-                fineYen = 3000,
-                lawArticle = "道路交通法 第70条",
-                tsukkomiJp = "スタートダッシュ決めたけど…安全確認ゼロで即アウト！"
             }
         };
 
@@ -230,8 +219,8 @@ namespace Cyclaw
                 subtitleJp = "東京工学院 → 丸源ラーメン前（ショート）",
                 destinationJp = "丸源ラーメン小金井店",
                 targetLandmarkName = "STAGE1_Landmark_MarugenRamen_RoadSign_Pole",
-                approxDistanceMeters = 330f,
-                timeLimitSeconds = 110f,
+                approxDistanceMeters = 360f,
+                timeLimitSeconds = 140f,
                 isNightMode = false,
                 hasComplexIntersections = false,
                 hasPolicePatrol = false,
@@ -248,8 +237,8 @@ namespace Cyclaw
                 subtitleJp = "東京工学院 → ファミリーマート小金井店",
                 destinationJp = "ファミリーマート前",
                 targetLandmarkName = "STAGE1_Landmark_FamilyMart_Sign_Pole",
-                approxDistanceMeters = 600f,
-                timeLimitSeconds = 150f,
+                approxDistanceMeters = 620f,
+                timeLimitSeconds = 230f,
                 isNightMode = false,
                 hasComplexIntersections = true,
                 hasPolicePatrol = false,
@@ -267,7 +256,7 @@ namespace Cyclaw
                 destinationJp = "マクドナルド小金井店",
                 targetLandmarkName = "STAGE1_GOAL_McDonalds_Building",
                 approxDistanceMeters = 860f,
-                timeLimitSeconds = 185f,
+                timeLimitSeconds = 300f,
                 isNightMode = true,
                 hasComplexIntersections = true,
                 hasPolicePatrol = false,
@@ -284,8 +273,8 @@ namespace Cyclaw
                 subtitleJp = "東京工学院 → 武蔵小金井駅 南口ロータリー",
                 destinationJp = "武蔵小金井駅 南口",
                 targetLandmarkName = "Station_SouthRotary",
-                approxDistanceMeters = 1650f,
-                timeLimitSeconds = 290f,
+                approxDistanceMeters = 1800f,
+                timeLimitSeconds = 540f,
                 isNightMode = false,
                 hasComplexIntersections = true,
                 hasPolicePatrol = true,
@@ -367,7 +356,7 @@ namespace Cyclaw
             {
                 type = UpgradeType.LegStrength,
                 nameJp = "脚力トレーニング",
-                descJp = "ペダル加速＆最高速アップ（Lv毎に+10%）",
+                descJp = "ペダル加速＆最高速アップ（Lv毎に+6%）",
                 maxLevel = 5,
                 baseCostSP = 60,
                 costStepSP = 55
@@ -393,8 +382,8 @@ namespace Cyclaw
             new UpgradeDef
             {
                 type = UpgradeType.OneHandedSkill,
-                nameJp = "片手運転マスター",
-                descJp = "Qキー解放！走行中に片手で挨拶ボーナス取得＆安定バランス",
+                nameJp = "手信号マスター",
+                descJp = "Qキー解放！停止・右左折の前に手信号でボーナス（法53条）。Lvでふらつき減少",
                 maxLevel = 3,
                 baseCostSP = 90,
                 costStepSP = 80
@@ -409,6 +398,53 @@ namespace Cyclaw
                 costStepSP = 95
             }
         };
+    }
+
+    public enum WardrobeSlot { Jacket, Accent, Shorts, Shoes, Helmet, Hair, Bike }
+
+    /// <summary>What the player looks like. Independent of the rider type (the stats), saved per body.</summary>
+    public static class CyclawWardrobe
+    {
+        public static readonly (WardrobeSlot slot, string nameJp, string[] colours)[] Slots =
+        {
+            (WardrobeSlot.Jacket, "ジャケット", new[] { "#2F7BE0", "#FF6F91", "#E8463C", "#FFB52E", "#2FA866", "#8A63D2", "#F4F2EC", "#323947" }),
+            (WardrobeSlot.Accent, "さし色", new[] { "#FFC531", "#2A3654", "#F8F6F0", "#E8463C", "#35B6A8", "#FF8FB1", "#6EC1FF", "#23272F" }),
+            (WardrobeSlot.Shorts, "ズボン", new[] { "#2A3654", "#4B515C", "#C9B48F", "#7A5A3C", "#39704F", "#8C2F3C", "#F0EDE4", "#23272F" }),
+            (WardrobeSlot.Shoes, "くつ", new[] { "#E8463C", "#35B6A8", "#F8F6F0", "#2F7BE0", "#FFB52E", "#FF6F91", "#5FBF4A", "#2B3038" }),
+            (WardrobeSlot.Helmet, "ヘルメット", new[] { "#F6F7F9", "#2F7BE0", "#FF6F91", "#FFC531", "#E8463C", "#35B6A8", "#8A63D2", "#2B3038" }),
+            (WardrobeSlot.Hair, "かみ", new[] { "#4A2E22", "#7A3F2A", "#231D22", "#B5713A", "#E3B45C", "#8E8A88", "#C4506A", "#3E5F9E" }),
+            (WardrobeSlot.Bike, "自転車", new[] { "#2F7BE0", "#FF6F91", "#E8463C", "#FFB52E", "#2FA866", "#8A63D2", "#F4F2EC", "#2B3038" }),
+        };
+        private static readonly int[] BoyDefault = { 0, 0, 0, 0, 0, 0, 0 }, GirlDefault = { 1, 1, 0, 1, 0, 1, 1 };
+
+        public static bool Girl
+        {
+            get => PlayerPrefs.GetInt("Cyclaw_Look_Girl", 0) == 1;
+            set { PlayerPrefs.SetInt("Cyclaw_Look_Girl", value ? 1 : 0); PlayerPrefs.Save(); }
+        }
+
+        private static string Key(WardrobeSlot s) => $"Cyclaw_Look_{(Girl ? "G" : "B")}_{s}";
+        public static int Get(WardrobeSlot s) => Mathf.Clamp(PlayerPrefs.GetInt(Key(s), (Girl ? GirlDefault : BoyDefault)[(int)s]), 0, 7);
+        public static void Set(WardrobeSlot s, int i) { PlayerPrefs.SetInt(Key(s), i); PlayerPrefs.Save(); }
+        public static Color Colour(WardrobeSlot s) => CyclawPalette.Hex(Slots[(int)s].colours[Get(s)]);
+
+        public static void Shuffle()
+        {
+            foreach (var s in Slots) PlayerPrefs.SetInt(Key(s.slot), UnityEngine.Random.Range(0, 8));
+            if (Get(WardrobeSlot.Accent) == 2 && Get(WardrobeSlot.Jacket) == 6) PlayerPrefs.SetInt(Key(WardrobeSlot.Accent), 0);
+            PlayerPrefs.Save();
+        }
+
+        public static CharacterLook Look()
+        {
+            var l = CharacterLook.Default;
+            l.detailed = true; l.girl = Girl; l.gear = HeadGear.Helmet; l.backpack = true;
+            l.top = Colour(WardrobeSlot.Jacket); l.trim = Colour(WardrobeSlot.Accent); l.bottom = Colour(WardrobeSlot.Shorts); l.shoes = Colour(WardrobeSlot.Shoes);
+            l.gearColor = Colour(WardrobeSlot.Helmet); l.gearTrim = Get(WardrobeSlot.Helmet) == 0 ? l.top : l.trim; l.hair = Colour(WardrobeSlot.Hair);
+            l.socks = Girl ? Color.Lerp(l.bottom, CyclawPalette.Hex("#23272F"), 0.45f) : CyclawPalette.Hex("#F4F2EC");
+            l.bag = l.trim; l.bagTrim = CyclawPalette.Hex("#3A3F4B");
+            return l;
+        }
     }
 
     public static class CyclawSave
@@ -486,6 +522,19 @@ namespace Cyclaw
                 PlayerPrefs.Save();
             }
         }
+
+        public static string GetRank(int stageIdx) => PlayerPrefs.GetString("Cyclaw_Rank_" + stageIdx, "");
+
+        public static void RecordRank(int stageIdx, string rank)
+        {
+            const string order = "CBAS";
+            string old = GetRank(stageIdx);
+            if (old != "" && order.IndexOf(old, StringComparison.Ordinal) >= order.IndexOf(rank, StringComparison.Ordinal)) return;
+            PlayerPrefs.SetString("Cyclaw_Rank_" + stageIdx, rank);
+            PlayerPrefs.Save();
+        }
+
+        public static bool IsLawSeen(ViolationType vt) => PlayerPrefs.GetInt(KeyLawSeenPrefix + vt, 0) == 1;
 
         public static void MarkLawExperienced(ViolationType vt)
         {

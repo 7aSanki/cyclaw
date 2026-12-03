@@ -179,7 +179,7 @@ namespace Cyclaw
     /// Nintendo-style tactile spring hover/press animation + audio feedback for buttons.
     /// Runs on unscaledDeltaTime so it stays snappy even when the game is Paused!
     /// </summary>
-    public class CyclawUIButtonJuice : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
+    public class CyclawUIButtonJuice : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler, ISelectHandler, IDeselectHandler
     {
         public float hoverScale = 1.045f;
         public float pressScale = 0.955f;
@@ -203,6 +203,8 @@ namespace Cyclaw
         }
 
         public void OnPointerExit(PointerEventData eventData) => _targetScale = 1f;
+        public void OnSelect(BaseEventData e) => _targetScale = hoverScale;
+        public void OnDeselect(BaseEventData e) => _targetScale = 1f;
 
         public void OnPointerDown(PointerEventData eventData)
         {
@@ -215,7 +217,7 @@ namespace Cyclaw
             if (_btn == null || _btn.interactable)
             {
                 _targetScale = hoverScale;
-                CyclawAudio.Instance?.PlayPedalTick(0.9f);
+                CyclawAudio.Instance?.PlayClick();
             }
         }
 

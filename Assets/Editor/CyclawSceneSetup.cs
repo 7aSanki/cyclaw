@@ -90,28 +90,7 @@ namespace Cyclaw.EditorTools
             var tiltPivot = new GameObject("TiltPivot").transform;
             tiltPivot.SetParent(playerGo.transform, false);
 
-            GameObject bikePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(BikeFbxPath);
-            Transform bikeModelRoot = null;
-            if (bikePrefab != null)
-            {
-                var bikeInst = (GameObject)PrefabUtility.InstantiatePrefab(bikePrefab);
-                bikeInst.name = "BicycleModel";
-                bikeInst.transform.SetParent(tiltPivot, false);
-                // Orient imported bike so front wheel (-X in raw prefab) points straight +Z forward and tires sit on asphalt!
-                bikeInst.transform.localPosition = new Vector3(0f, 0.19f, 0f);
-                bikeInst.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
-                bikeInst.transform.localScale = Vector3.one * 1.65f;
-                bikeModelRoot = bikeInst.transform;
-            }
-            else
-            {
-                Debug.LogWarning("[CyclawSetup] Bicycle_Clean.fbx not found; creating fallback bike root.");
-                bikeModelRoot = new GameObject("BicycleModel").transform;
-                bikeModelRoot.SetParent(tiltPivot, false);
-            }
-
             var riderVisual = playerGo.AddComponent<ProceduralRiderVisual>();
-            riderVisual.InitializeVisuals(bikeModelRoot);
 
             var bikeCtrl = playerGo.AddComponent<BicycleController>();
             bikeCtrl.mapAnchor = mapAnchor;
@@ -161,6 +140,9 @@ namespace Cyclaw.EditorTools
 
             // Configure URP Shadow Distance & HDR on active URP asset for crisp city visuals
             ConfigureUrpAsset();
+
+            // Colliders, trees, roadside, materials and the bicycle rig
+            CyclawPolish.Apply();
 
             // Save Scene & Register in Build Settings
             EditorSceneManager.SaveScene(scene, ScenePath);
@@ -246,7 +228,7 @@ namespace Cyclaw.EditorTools
             public float alpha = 1f;
         }
 
-        private static void RemapKoganeiMaterials(GameObject mapRoot)
+        internal static void RemapKoganeiMaterials(GameObject mapRoot)
         {
             var matSpecs = ParseMayaMaterialsJson();
             var texLookup = new Dictionary<string, Texture2D>(StringComparer.OrdinalIgnoreCase);
@@ -383,7 +365,7 @@ namespace Cyclaw.EditorTools
             return dict;
         }
 
-        private static void AddSmartMapColliders(GameObject mapRoot)
+        internal static void AddSmartMapColliders(GameObject mapRoot)
         {
             int count = 0;
             foreach (var mf in mapRoot.GetComponentsInChildren<MeshFilter>(true))
@@ -398,6 +380,7 @@ namespace Cyclaw.EditorTools
                     path.Contains("Stage1_Road") ||
                     path.Contains("Stage1_Landmarks") ||
                     path.Contains("GRP_Campus") ||
+                    path.Contains("GRP_Kaido") ||
                     path.Contains("GRP_Station");
 
                 // Skip decorative non-solid items

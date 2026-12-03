@@ -7,8 +7,8 @@ namespace Cyclaw
     public enum RoadSurfaceKind
     {
         BikeLane,
-        Road,
         Junction,
+        Road,
         Sidewalk,
         OffRoad
     }
@@ -25,9 +25,11 @@ namespace Cyclaw
     public class KoganeiMapAnchor : MonoBehaviour
     {
         public Transform mapRoot;
-        public LayerMask groundLayerMask = ~0;
+        [NonSerialized] public int groundLayerMask = CyclawLayers.WorldMask;
+        [Tooltip("Real streetlight heads, filled by the polish step; used for night lighting.")]
+        public Vector3[] lampPositions = new Vector3[0];
 
-        public const float LeftLaneOffset = -3.4f; // 3.4m to the LEFT of the white road centerline!
+        public const float LeftLaneOffset = -4.2f; // Keep-left riding line: close to the left edge (道交法18条), clear of the guardrail
 
         public Vector3 CampusSpawnPos { get; private set; }
         public Vector3 CampusForward { get; private set; } = Vector3.back;
@@ -46,6 +48,9 @@ namespace Cyclaw
 
         public IReadOnlyList<Vector3> ActiveStageSpine => _activeCenterline;
         public float ActiveRouteLength { get; private set; }
+        /// <summary>Whole road for AI cars; path distance = route distance + TrafficPathOffset.</summary>
+        public RoadPath TrafficPath { get; private set; }
+        public float TrafficPathOffset { get; private set; }
         public Vector3 ActiveGoalPosition { get; private set; }
         public Vector3 ActiveGoalForward { get; private set; } = Vector3.back;
 
@@ -190,7 +195,7 @@ namespace Cyclaw
         public Vector3 MayaToUnity(Vector3 mayaPt)
         {
             Vector3 p = new Vector3(mayaPt.x * MayaXSign, mayaPt.y, mayaPt.z);
-            return SnapToGround(p, 25f);
+            return SnapToGround(p, 4f);
         }
 
         private void SetupDefaultCampusSpawn()
@@ -203,7 +208,7 @@ namespace Cyclaw
                 dir.y = 0f;
                 CampusForward = dir.sqrMagnitude > 0.01f ? dir.normalized : Vector3.back;
                 Vector3 right = Vector3.Cross(Vector3.up, CampusForward).normalized;
-                CampusSpawnPos = SnapToGround(p0 + right * LeftLaneOffset, 25f);
+                CampusSpawnPos = SnapToGround(p0 + right * LeftLaneOffset, 4f);
             }
             else
             {
@@ -223,24 +228,38 @@ namespace Cyclaw
             Vector3 landmarkPos = GetLandmarkPosition(stage.targetLandmarkName,
                 source.Count > 0 ? source[source.Count - 1] : CampusSpawnPos);
 
-            // Find the index along the centerline closest to the landmark!
-            int endIdx = source.Count - 1;
+            // Project the landmark onto the centreline so the goal stands exactly beside it, not at the nearest vertex
+            int endSeg = source.Count - 2;
+            Vector3 endPt = source[source.Count - 1];
             float bestD = float.MaxValue;
-            for (int i = 2; i < source.Count; i++)
+            for (int i = 1; i < source.Count - 1; i++)
             {
-                float d = Vector2.Distance(new Vector2(source[i].x, source[i].z), new Vector2(landmarkPos.x, landmarkPos.z));
-                if (d < bestD)
-                {
-                    bestD = d;
-                    endIdx = i;
-                }
+                Vector3 ab = source[i + 1] - source[i]; ab.y = 0f;
+                Vector3 ap = landmarkPos - source[i]; ap.y = 0f;
+                float t = Mathf.Clamp01(Vector3.Dot(ap, ab) / Mathf.Max(0.001f, ab.sqrMagnitude));
+                float d = (ap - ab * t).sqrMagnitude;
+                if (d < bestD) { bestD = d; endSeg = i; endPt = Vector3.Lerp(source[i], source[i + 1], t); }
             }
+            for (int i = 0; i <= endSeg; i++) _activeCenterline.Add(SnapToGround(source[i], 4f));
+            endPt = SnapToGround(endPt, 4f);
+            if ((endPt - _activeCenterline[_activeCenterline.Count - 1]).magnitude > 0.5f) _activeCenterline.Add(endPt);
 
-            // Copy exact road centerline points up to endIdx (ZERO cutting corners into buildings!)
-            for (int i = 0; i <= endIdx; i++)
-            {
-                _activeCenterline.Add(SnapToGround(source[i], 30f));
-            }
+            // Traffic keeps driving beyond both ends of the player's course
+            var full = new List<Vector3>();
+            foreach (var m in new[] { new Vector3(-498.35f, 3.87f, 895.37f), new Vector3(-478.82f, 3.87f, 863.24f), new Vector3(-459.59f, 3.83f, 831.49f), new Vector3(-447.11f, 3.79f, 810.98f) })
+                full.Add(MayaToUnity(m));
+            float pre = 0f;
+            full.Add(source[0]);
+            for (int i = 1; i < full.Count; i++) pre += Vector2.Distance(new Vector2(full[i].x, full[i].z), new Vector2(full[i - 1].x, full[i - 1].z));
+            for (int i = 1; i < source.Count; i++) full.Add(source[i]);
+            // The Maya centreline has few vertices on the station hill; re-sample it on the real asphalt every 4 m
+            var raw = new RoadPath(full);
+            var dense = new List<Vector3>();
+            for (float s = 0f; s < raw.Length; s += 4f) dense.Add(SnapToGround(raw.Sample(s, 0f, out _), 4f));
+            dense.Add(SnapToGround(full[full.Count - 1], 4f));
+            TrafficPath = new RoadPath(dense);
+            _edges.Clear();
+            TrafficPathOffset = pre;
 
             // Compute cumulative arc length
             float totalLen = 0f;
@@ -263,14 +282,14 @@ namespace Cyclaw
                 gFwd.y = 0f;
                 ActiveGoalForward = gFwd.sqrMagnitude > 0.01f ? gFwd.normalized : Vector3.back;
                 Vector3 gRight = Vector3.Cross(Vector3.up, ActiveGoalForward).normalized;
-                ActiveGoalPosition = SnapToGround(g1 + gRight * LeftLaneOffset, 30f);
+                ActiveGoalPosition = SnapToGround(g1 + gRight * LeftLaneOffset, 4f);
 
                 // Spawn on the LEFT riding lane at point 0 facing along the exact road!
                 Vector3 sDir = _activeCenterline[1] - _activeCenterline[0];
                 sDir.y = 0f;
                 CampusForward = sDir.sqrMagnitude > 0.01f ? sDir.normalized : Vector3.back;
                 Vector3 sRight = Vector3.Cross(Vector3.up, CampusForward).normalized;
-                CampusSpawnPos = SnapToGround(_activeCenterline[0] + sRight * LeftLaneOffset, 30f);
+                CampusSpawnPos = SnapToGround(_activeCenterline[0] + sRight * LeftLaneOffset, 4f);
             }
         }
 
@@ -364,7 +383,37 @@ namespace Cyclaw
 
             Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
             Vector3 pt = Vector3.Lerp(a, b, t) + right * lateralOffset;
-            return SnapToGround(pt, 25f);
+            return SnapToGround(pt, 3f);
+        }
+
+        /// <summary>Point on the road plus a rotation that follows the hill (forward = along the road, up = road normal).</summary>
+        public Vector3 SampleSlope(float s, float lateral, out Quaternion rotation)
+        {
+            Vector3 p = SampleRouteByDistance(s, lateral, out Vector3 flat);
+            Vector3 a = SampleRouteByDistance(s - 0.9f, lateral, out _), b = SampleRouteByDistance(s + 0.9f, lateral, out _);
+            Vector3 f = b - a;
+            if (f.sqrMagnitude < 0.5f || Mathf.Abs(f.y) > f.magnitude * 0.35f) f = flat; // kerb edge or route end
+            rotation = Quaternion.LookRotation(f.normalized, Vector3.Cross(f, Vector3.Cross(Vector3.up, flat)).normalized);
+            return p;
+        }
+
+        private readonly Dictionary<int, float> _edges = new Dictionary<int, float>();
+
+        /// <summary>Distance from the centreline to where the pavement starts (5.6 m on Kaido, 6.2 m beside the blue lane).</summary>
+        public float SidewalkEdge(float s, float side)
+        {
+            int key = Mathf.RoundToInt(s / 3f) * 2 + (side > 0f ? 1 : 0);
+            if (_edges.TryGetValue(key, out float e)) return e;
+            e = 5.7f;
+            for (float l = 5.0f; l < 7.2f; l += 0.1f)
+            {
+                Vector3 p = SampleRouteByDistance(s, l * Mathf.Sign(side), out _);
+                if (!Physics.Raycast(p + Vector3.up * 0.9f, Vector3.down, out RaycastHit h, 3f, groundLayerMask) || Classify(h.collider.name) != RoadSurfaceKind.Sidewalk) continue;
+                e = l;
+                break;
+            }
+            _edges[key] = e;
+            return e;
         }
 
         /// <summary>
@@ -381,35 +430,33 @@ namespace Cyclaw
         /// </summary>
         public RoadSurfaceKind DetectSurfaceUnderTires(Vector3 worldPos)
         {
-            Vector3 origin = worldPos + Vector3.up * 2.5f;
-            RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, 8.0f, groundLayerMask, QueryTriggerInteraction.Ignore);
-            if (hits == null || hits.Length == 0) return RoadSurfaceKind.OffRoad;
-
-            bool hitBikeLane = false;
-            bool hitJunction = false;
-            bool hitRoad = false;
-            bool hitSidewalk = false;
-
-            for (int i = 0; i < hits.Length; i++)
+            int count = Physics.RaycastNonAlloc(worldPos + Vector3.up * 1.2f, Vector3.down, _surfaceHits, 6f, groundLayerMask, QueryTriggerInteraction.Ignore);
+            RoadSurfaceKind best = RoadSurfaceKind.OffRoad;
+            // Enum order is priority: sidewalk meshes extend slightly beneath road edges
+            for (int i = 0; i < count; i++)
             {
-                string n = hits[i].collider.gameObject.name;
-                if (n.IndexOf("BikeLane", StringComparison.OrdinalIgnoreCase) >= 0) hitBikeLane = true;
-                else if (n.IndexOf("Junction", StringComparison.OrdinalIgnoreCase) >= 0) hitJunction = true;
-                else if (n.IndexOf("Road", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         n.IndexOf("Kaido_Main", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                         n.IndexOf("Streets", StringComparison.OrdinalIgnoreCase) >= 0) hitRoad = true;
-                else if (n.IndexOf("Sidewalk", StringComparison.OrdinalIgnoreCase) >= 0) hitSidewalk = true;
+                Collider c = _surfaceHits[i].collider;
+                if (!_surfaceCache.TryGetValue(c, out RoadSurfaceKind k)) _surfaceCache[c] = k = Classify(c.gameObject.name);
+                if (k < best) best = k;
             }
+            return best;
+        }
 
-            // Priority: BikeLane > Junction > Road > Sidewalk (because sidewalk meshes extend slightly beneath road edges!)
-            if (hitBikeLane) return RoadSurfaceKind.BikeLane;
-            if (hitJunction) return RoadSurfaceKind.Junction;
-            if (hitRoad) return RoadSurfaceKind.Road;
-            if (hitSidewalk) return RoadSurfaceKind.Sidewalk;
+        private readonly RaycastHit[] _surfaceHits = new RaycastHit[16];
+        private readonly Dictionary<Collider, RoadSurfaceKind> _surfaceCache = new Dictionary<Collider, RoadSurfaceKind>();
+
+        private static RoadSurfaceKind Classify(string n)
+        {
+            bool Has(string k) => n.IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (Has("Sign") || Has("Building") || Has("Pole")) return RoadSurfaceKind.OffRoad;
+            if (Has("BikeLane")) return RoadSurfaceKind.BikeLane;
+            if (Has("Junction")) return RoadSurfaceKind.Junction;
+            if (Has("Sidewalk")) return RoadSurfaceKind.Sidewalk;
+            if (Has("Road") || Has("Kaido_Main") || Has("Streets")) return RoadSurfaceKind.Road;
             return RoadSurfaceKind.OffRoad;
         }
 
-        public Vector3 SnapToGround(Vector3 pos, float rayHeight = 15f)
+        public Vector3 SnapToGround(Vector3 pos, float rayHeight = 3f)
         {
             Vector3 origin = new Vector3(pos.x, pos.y + rayHeight, pos.z);
             if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, rayHeight + 40f, groundLayerMask, QueryTriggerInteraction.Ignore))
