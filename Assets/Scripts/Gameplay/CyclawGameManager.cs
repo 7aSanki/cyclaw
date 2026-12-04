@@ -46,6 +46,8 @@ namespace Cyclaw
         public int BestCombo { get; private set; }
         public float StageElapsed { get; private set; }
         public float DistanceToGoal { get; private set; }
+        /// <summary>Where the glowing circle of the destination lies.</summary>
+        public Vector3 GoalPoint { get; private set; }
         public float Progress01 { get; private set; }
 
         // Position relative to every live course. Zones bind their own course before they read it; everyone else reads the main one.
@@ -85,6 +87,18 @@ namespace Cyclaw
         private Transform _actors;
         private TrafficDirector _traffic;
         public TrafficDirector Traffic => _traffic;
+        public readonly Navigator Nav = new Navigator();
+        private readonly List<TrafficSignalZone> _signals = new List<TrafficSignalZone>();
+        public IReadOnlyList<TrafficSignalZone> Signals => _signals;
+        private float _thanked = -99f;
+
+        /// <summary>A driver stopped because the rider put a hand out.</summary>
+        public void CarYielded()
+        {
+            if (State != GameState.Playing || Time.time - _thanked < 40f) return;
+            _thanked = Time.time;
+            AwardSafeBonus("手をあげたら 車がゆずってくれた！", 10);
+        }
         private Material _daySky, _nightSky;
         private VolumeProfile _profile;
         private readonly List<Light> _lampPool = new List<Light>();
@@ -195,6 +209,7 @@ namespace Cyclaw
 
             MonitorLane(dt);
             MonitorLight(dt);
+            Nav.Tick(player.transform.position, player.transform.forward, player.CurrentSpeed);
             if (FreeRide) { UpdateFreeRide(dt); return; }
             if (CurrentStage.hasPhoneTemptation) UpdatePhone(dt);
             player.SignalPose = navGuide.TurnAngle < -25f ? HandSignal.Left : navGuide.TurnAngle > 25f ? HandSignal.Right : HandSignal.Stop;
@@ -211,7 +226,7 @@ namespace Cyclaw
                 {
                     _recoveryTimer = 0f;
                     ViolationPoints--;
-                    ui?.ShowSafeBonusToast("模範走行！ 違反ゲージ -1pt");
+                    ui?.ShowSafeBonusToast("模範走行！ 違反ゲージ −1点");
                 }
             }
 
@@ -388,7 +403,7 @@ namespace Cyclaw
                 pts++;
                 cop.Siren = 5f;
                 CyclawAudio.Instance?.PlaySiren(cop.transform.position);
-                ui?.ShowSafeBonusToast("パトカーの目の前で違反！ 現行犯 +1pt");
+                ui?.ShowSafeBonusToast("パトカーの前で現行犯 +1点");
             }
             ViolationPoints += pts;
             if (FreeRide)
@@ -468,6 +483,8 @@ namespace Cyclaw
             ResetRun();
             TrackPlayer();
             SpawnActors();
+            BindMain();
+            Nav.FollowCourse(mapAnchor);
             navGuide?.RebuildGroundChevrons();
             CountdownLeft = 3.2f;
             SetState(GameState.Playing);
@@ -509,7 +526,7 @@ namespace Cyclaw
             _traffic = Zone<TrafficDirector>("Traffic");
             _traffic.Begin(this);
             _traffic.BuildNetwork(mapAnchor.BuildRoadNetwork(FreeRide));
-            _junctions.Clear();
+            _junctions.Clear(); _signals.Clear();
             Physics.SyncTransforms();
             foreach (var (at, name) in JunctionLights.ReadPlaces())
             {
@@ -569,13 +586,14 @@ namespace Cyclaw
                 var z = Zone<TrafficSignalZone>("Signal_" + i);
                 z.Setup(this, layout.signals[i], i * 6.5f + 2f, _junctions);
                 _traffic.AddSignal(z);
+                _signals.Add(z);
             }
         }
 
         private void SpawnCourse(StageLayout layout, bool menu, float from, int course)
         {
             float goal = mapAnchor.ActiveRouteLength - 4f;
-            if (!menu && !FreeRide) Zone<StageGoalArch>("Goal").Setup(this);
+            if (!menu && !FreeRide) { var g = Zone<StageGoal>("Goal"); g.Setup(this); GoalPoint = g.Point; }
             foreach (float s in layout.stops) if (s < goal - 12f) { var z = Zone<StopSignZone>("Stop_" + s); z.Setup(this, s); _traffic.AddZone(z); }
             if (layout.driveway > 0f && !menu) Zone<StopSignZone>("Driveway").Setup(this, layout.driveway, true);
             int k = CurrentStage.index + course;

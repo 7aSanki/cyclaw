@@ -43,11 +43,12 @@ namespace Cyclaw
             navGuide?.RebuildGroundChevrons();
             _inside = player.transform.position; _insideFwd = player.transform.forward;
             _guide = Places.FindIndex(p => p.name.Contains("あさひ"));
+            PlanRoute();
             CountdownLeft = 0f;
             SetState(GameState.Playing);
             cameraRig?.SnapBehind();
             ui?.ShowBigText("フリーライド", 1.3f);
-            ShowHintToast("[M] 行き先   [N] 昼と夜   [F] はなす・入る");
+            ShowHintToast("自由に走ろう！  操作は ポーズ →「あそびかた」");
         }
 
         private void ListPlaces()
@@ -70,34 +71,38 @@ namespace Cyclaw
             BindMain();
         }
 
-        // The three courses form a tree: 0 and 1 part at 160 m, 0 and 2 at 303 m
-        private static float Branch(int a, int b) => a == b ? 0f : a == 1 || b == 1 ? 160f : 303f;
+        private GoalMarker _goal;
 
-        /// <summary>Next point to ride toward, about 25 m along the streets.</summary>
-        public Vector3 GuideTarget()
+        /// <summary>A place may be a building or a sign pole: the circle lies on the edge of the street in front of it.</summary>
+        private static Vector3 RoadSide(Vector3 p)
         {
-            if (!HasGuide) return player.transform.position + player.transform.forward * 10f;
-            Place g = Places[_guide];
-            Vector3 p = player.transform.position;
-            float direct = new Vector2(g.pos.x - p.x, g.pos.z - p.z).magnitude;
-            Vector3 target;
-            if (direct < 40f || _off[MainCourse] > 60f) { GuideDistance = direct; target = direct < 40f ? g.pos : mapAnchor.SampleRouteByDistance(PlayerS, 0f, out _); }
-            else if (_off[g.course] < 20f)
+            if ((p - AsahiDoor).sqrMagnitude < 1f || (p - SevenDoor).sqrMagnitude < 1f) return p;
+            var town = KoganeiTown.Instance; if (town == null) return p;
+            town.Read();
+            KoganeiTown.Street best = null; float bs = 0f, bd = 60f;
+            foreach (var st in town.Streets)
             {
-                float d = g.s - _s[g.course];
-                GuideDistance = Mathf.Abs(d) + 4f;
-                mapAnchor.Bind(g.course);
-                target = mapAnchor.SampleRouteByDistance(_s[g.course] + Mathf.Clamp(d, -26f, 26f), 0f, out _);
+                if (st.width < 3f || (st.pts[0] - p).sqrMagnitude > 900f * 900f) continue;
+                float s = st.path.Project(p, out float off); off -= st.width * 0.5f;
+                if (off < bd) { bd = off; bs = s; best = st; }
             }
-            else
+            if (best == null || bd < -0.5f) return p;
+            Vector3 c = best.path.Sample(bs, 0f, out Vector3 f), side = p - c; side.y = 0f;
+            return c + side.normalized * Mathf.Max(0f, best.width * 0.5f - 1.2f);
+        }
+
+        private void PlanRoute()
+        {
+            if (_goal != null) Destroy(_goal.gameObject);
+            _goal = null;
+            if (HasGuide)
             {
-                float fork = Branch(MainCourse, g.course);
-                GuideDistance = Mathf.Abs(_s[MainCourse] - fork) + Mathf.Abs(g.s - fork);
-                mapAnchor.Bind(MainCourse);
-                target = mapAnchor.SampleRouteByDistance(_s[MainCourse] - 26f, 0f, out _);
+                _goal = GoalMarker.Create(_actors, RoadSide(Places[_guide].pos), mapAnchor);
+                GoalPoint = _goal.transform.position;
+                Nav.GoTo(player.transform.position, GoalPoint);
             }
-            BindMain();
-            return target;
+            else Nav.Clear();
+            GuideDistance = Nav.Remaining;
         }
 
         private bool FreeKeys(Keyboard kb)
@@ -105,6 +110,7 @@ namespace Cyclaw
             if (kb.mKey.wasPressedThisFrame)
             {
                 _guide = _guide + 1 >= Places.Count ? -1 : _guide + 1;
+                PlanRoute();
                 CyclawAudio.Instance?.PlayClick();
                 ShowHintToast(HasGuide ? $"行き先：{Places[_guide].name}" : "行き先なし  気ままに走ろう");
                 return true;
@@ -123,8 +129,8 @@ namespace Cyclaw
 
         private void UpdateFreeRide(float dt)
         {
-            player.SignalPose = HandSignal.Stop;
-            GuideTarget();
+            player.SignalPose = navGuide.TurnAngle < -30f ? HandSignal.Left : navGuide.TurnAngle > 30f ? HandSignal.Right : HandSignal.Stop;
+            GuideDistance = Nav.Remaining;
             Vector3 p = player.transform.position;
             var kb = Keyboard.current;
             bool use = kb != null && kb.fKey.wasPressedThisFrame;
@@ -136,6 +142,14 @@ namespace Cyclaw
                 if (g.found || new Vector2(g.pos.x - p.x, g.pos.z - p.z).sqrMagnitude > 18f * 18f) continue;
                 g.found = true;
                 AwardSafeBonus($"{g.name} に到着！", 20);
+            }
+            if (_goal != null && _goal.Contains(p))
+            {
+                string name = GuideName; _guide = -1;
+                Confetti.Burst(_goal.transform.position + Vector3.up * 1.2f, player.transform.right);
+                PlanRoute();
+                CyclawAudio.Instance?.PlayStageClear();
+                ShowHintToast($"{name} に到着！  次の行き先を えらぼう");
             }
             bool slow = player.CurrentSpeed < 1.2f;
             float asahi = new Vector2(AsahiDoor.x - p.x, AsahiDoor.z - p.z).magnitude, seven = new Vector2(SevenDoor.x - p.x, SevenDoor.z - p.z).magnitude;

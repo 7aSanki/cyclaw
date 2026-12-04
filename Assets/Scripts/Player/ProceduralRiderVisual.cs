@@ -180,6 +180,7 @@ namespace Cyclaw
                 rt.localPosition = new Vector3(-Mathf.Lerp(0.1f, 0.52f, (_mount - 0.5f) * 2f), 0f, -0.02f);
                 _rider.PoseWalk(s.speed, dt, true, gripL.position, gripR.position - transform.right * 0.28f);
                 _rider.LookYaw(Mathf.Clamp(s.lookYaw, -78f, 78f));
+                if (s.oneHanded) _rider.PoseArmLocal(1, _rider.ShoulderLocal(1) + new Vector3(0.10f, 0.62f, 0.06f), Vector3.right);
                 return;
             }
             rt.localPosition = new Vector3(0, _mount * 0.5f, 0);
@@ -197,6 +198,7 @@ namespace Cyclaw
             Vector3 sh = _rider.ShoulderLocal(s.signal == HandSignal.Left ? -1 : 1);
             if (s.signal == HandSignal.Left) _rider.PoseArmLocal(-1, sh + new Vector3(-0.6f, 0.02f, 0.02f), Vector3.down);
             else if (s.signal == HandSignal.Right) _rider.PoseArmLocal(1, sh + new Vector3(0.6f, 0.02f, 0.02f), Vector3.down);
+            else if (s.signal == HandSignal.Raise) _rider.PoseArmLocal(1, sh + new Vector3(0.10f, 0.62f, 0.06f), Vector3.right);
             else _rider.PoseArmLocal(1, sh + new Vector3(0.42f, -0.42f, 0.02f), Vector3.back);
         }
     }

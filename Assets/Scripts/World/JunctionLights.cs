@@ -33,6 +33,14 @@ namespace Cyclaw
 
         public SignalColor Of(bool cross) => cross ? _b : _a;
 
+        /// <summary>What somebody coming from here sees.</summary>
+        public SignalColor Toward(Vector3 from, Vector3 forward)
+        {
+            Arm best = null; float k = -9f; Vector3 to = Centre - from; to.y = 0f; to.Normalize();
+            foreach (var a in Arms) { float d = Vector3.Dot(a.inward, to) + Vector3.Dot(a.inward, forward) * 0.5f; if (d > k) { k = d; best = a; } }
+            return best == null ? _a : Of(best.cross);
+        }
+
         // ------------------------------------------------------------ finding the roads that meet here
         public static List<(Vector3 p, string name)> ReadPlaces()
         {

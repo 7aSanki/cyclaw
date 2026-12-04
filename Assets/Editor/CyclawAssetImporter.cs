@@ -13,7 +13,7 @@ namespace Cyclaw.EditorTools
         {
             if (!assetPath.Contains("/Resources/Cyclaw/UI/") || assetImporter is not TextureImporter t) return;
             t.npotScale = TextureImporterNPOTScale.None;
-            t.mipmapEnabled = assetPath.Contains("/ic_") || assetPath.Contains("logo") || assetPath.Contains("stage_");
+            t.mipmapEnabled = assetPath.Contains("/ic_") || assetPath.Contains("/hud_") || assetPath.Contains("logo") || assetPath.Contains("stage_");
             t.alphaIsTransparency = true;
             t.wrapMode = UnityEngine.TextureWrapMode.Clamp;
             t.textureCompression = TextureImporterCompression.CompressedHQ;

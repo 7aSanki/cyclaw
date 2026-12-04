@@ -11,7 +11,7 @@ namespace Cyclaw
         void OnHitByPlayer(BicycleController player);
     }
 
-    public enum HandSignal { Stop, Left, Right }
+    public enum HandSignal { Stop, Left, Right, Raise }
 
     /// <summary>
     /// Bicycle simulation tuned for "real bike, forgiving game":
@@ -51,6 +51,10 @@ namespace Cyclaw
         public bool IsDismounted { get; private set; }
         public bool IsHeadlightOn { get; private set; }
         public bool IsOneHandedActive { get; private set; }
+        /// <summary>A hand is out: a signal while riding, or raised while standing or pushing the bicycle. Drivers react to it.</summary>
+        public bool IsHandOut { get; private set; }
+        public bool DebugHand { get; set; }
+        private bool Standing => IsDismounted || CurrentSpeed <= 0.8f;
         public HandSignal SignalPose { get; set; } = HandSignal.Stop;
         public bool IsLookingAround => _lookTimer > 0f;
         public float LastLookCheckTime { get; private set; } = -10f;
@@ -92,7 +96,7 @@ namespace Cyclaw
         public void ResetForStage(Vector3 spawnPos, Vector3 forward, bool nightMode)
         {
             Place(spawnPos, forward);
-            IsDismounted = IsOneHandedActive = IsCrawling = IsBraking = false;
+            IsHandOut = IsDismounted = IsOneHandedActive = IsCrawling = IsBraking = false;
             LastLookCheckTime = -10f;
             _lookTimer = _lookYaw = 0f;
             _bellCount = _zigzagCount = 0;
@@ -192,13 +196,15 @@ namespace Cyclaw
                     if (kb.eKey.wasPressedThisFrame) TriggerSafetyLook();
                     if (kb.spaceKey.wasPressedThisFrame) RingBell();
                     if (kb.lKey.wasPressedThisFrame) { SetHeadlight(!IsHeadlightOn); CyclawAudio.Instance?.PlayClick(); }
-                    if (kb.qKey.wasPressedThisFrame && OneHandLevel <= 0) OnSignalLocked?.Invoke();
+                    if (kb.qKey.wasPressedThisFrame && OneHandLevel <= 0 && !Standing) OnSignalLocked?.Invoke();
                 }
             }
             else brake = 1f;
 
             IsCrawling = crawl && !IsDismounted;
+            if (DebugHand) oneHand = true;
             IsOneHandedActive = oneHand && !IsDismounted && OneHandLevel > 0 && CurrentSpeed > 0.8f;
+            IsHandOut = IsOneHandedActive || oneHand && Standing;
 
             // Sub-step so the handling is identical at 30 and 200 fps
             int steps = Mathf.Clamp(Mathf.CeilToInt(dt / 0.0125f), 1, 8);
@@ -217,7 +223,7 @@ namespace Cyclaw
                 riderVisual.UpdateAnimation(new RideAnimState
                 {
                     speed = CurrentSpeed, steer = SteerInput, steerAngleDeg = SteerAngleDeg(), leanDeg = LeanDeg, lookYaw = _lookYaw,
-                    dismounted = IsDismounted, oneHanded = IsOneHandedActive, signal = SignalPose, braking = IsBraking,
+                    dismounted = IsDismounted, oneHanded = IsHandOut, signal = Standing ? HandSignal.Raise : SignalPose, braking = IsBraking,
                     pedaling = throttle > 0.1f, blink = _invuln > 0f
                 }, dt);
             }
@@ -428,7 +434,7 @@ namespace Cyclaw
             IsCrashed = true;
             _crashTimer = 2.7f;
             CurrentSpeed = 0f;
-            IsOneHandedActive = IsBraking = false;
+            IsOneHandedActive = IsHandOut = IsBraking = false;
             if (riderVisual != null)
             {
                 _ragdoll = riderVisual.SpawnCrash(vel, bikeVel, 6f);

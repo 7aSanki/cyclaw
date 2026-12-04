@@ -197,53 +197,29 @@ namespace Cyclaw
         }
     }
 
-    public class StageGoalArch : RouteZone
+    /// <summary>End of a course: the small circle at the destination.</summary>
+    public class StageGoal : RouteZone
     {
         private bool _cleared;
-        private Transform _ring;
-        private readonly List<Transform> _flags = new List<Transform>();
+        private GoalMarker _marker;
+        public Vector3 Point => _marker.transform.position;
 
         public void Setup(CyclawGameManager gm)
         {
             Init(gm, gm.mapAnchor.ActiveRouteLength - 4f);
-            Material blue = CyclawPalette.GetLitMaterial("GoalBlue", CyclawPalette.BrandBlue, 0.5f);
-            Material white = CyclawPalette.GetLitMaterial("ConeWhite", Color.white, 0.5f);
-            Material gold = CyclawPalette.GetLitMaterial("GoalGold", CyclawPalette.AccentGold, 0.4f, 0f, CyclawPalette.AccentGold * 1.1f);
-            foreach (float x in new[] { -6.6f, 6.6f })
-            {
-                for (int i = 0; i < 6; i++) CyclawMesh.Box("Pillar", transform, new Vector3(x, 0.45f + i * 0.9f, 0), new Vector3(0.6f, 0.92f, 0.6f), 0.16f, i % 2 == 0 ? blue : white);
-                ChunkyCharacter.Part("Ball", PrimitiveType.Sphere, transform, new Vector3(x, 5.75f, 0), Vector3.one * 0.8f, gold);
-                var c = new GameObject("PillarCol").AddComponent<BoxCollider>();
-                c.transform.SetParent(transform, false); c.transform.localPosition = new Vector3(x, 2.5f, 0); c.size = new Vector3(0.6f, 5f, 0.6f);
-            }
-            CyclawMesh.Box("Beam", transform, new Vector3(0, 5.2f, 0), new Vector3(13f, 1.9f, 0.35f), 0.15f, blue);
-            CyclawMesh.Quad("Banner", transform, new Vector3(0, 5.2f, -0.19f), new Vector2(9.4f, 1.76f), "goal", false, true);
-            for (int i = 0; i < 12; i++)
-            {
-                Transform f = CyclawMesh.Box("Flag", transform, new Vector3(-5.5f + i, 4.05f, 0), new Vector3(0.5f, 0.55f, 0.03f), 0.012f, i % 3 == 0 ? gold : i % 3 == 1 ? white : CyclawPalette.GetLitMaterial("FlagRed", CyclawPalette.DangerRed, 0.3f), 1f, 1f, Quaternion.Euler(0, 0, 180));
-                _flags.Add(f);
-            }
-            // Floating pin, visible from far away
-            _ring = new GameObject("Pin").transform;
-            _ring.SetParent(transform, false);
-            _ring.localPosition = new Vector3(0, 9.4f, 0);
-            CyclawMesh.Box("PinBody", _ring, Vector3.zero, new Vector3(1.7f, 2.0f, 0.5f), 0.24f, gold, 1f, 1f);
-            CyclawMesh.Box("PinTip", _ring, new Vector3(0, -1.55f, 0), new Vector3(1.6f, 1.3f, 0.5f), 0.1f, gold, 0.1f, 0.5f, Quaternion.Euler(0, 0, 180));
-            CyclawMesh.Box("PinDot", _ring, new Vector3(0, 0.1f, 0), new Vector3(0.75f, 0.75f, 0.62f), 0.2f, white);
+            _marker = GoalMarker.Create(transform, Map.SampleRouteByDistance(S, KoganeiMapAnchor.LeftLaneOffset, out _), Map);
         }
 
         private void Update()
         {
-            _ring.localRotation = Quaternion.Euler(0, Time.time * 70f, 0);
-            _ring.localPosition = new Vector3(0, 9.4f + Mathf.Sin(Time.time * 2.4f) * 0.3f, 0);
-            for (int i = 0; i < _flags.Count; i++) _flags[i].localRotation = Quaternion.Euler(Mathf.Sin(Time.time * 3f + i * 0.7f) * 16f, 0, 180);
             if (_cleared || !Live() || Gm.State != GameState.Playing || Player.IsCrashed) return;
-            if (FrontS > S && Mathf.Abs(Gm.PlayerLateral) < 8f)
+            if (_marker.Contains(Player.transform.position))
             {
                 _cleared = true;
-                Confetti.Burst(transform.position + Vector3.up * 5f, transform.right);
+                Confetti.Burst(Point + Vector3.up * 1.2f, transform.right);
                 Gm.CompleteCurrentStage();
             }
+            else if (Ahead < -5f) Gm.RegisterAheadAlert("目的地を通りすぎた  降りて 押しながら もどろう", AlertTone.Warning, 6f);
         }
     }
 
@@ -255,7 +231,7 @@ namespace Cyclaw
             for (int k = 0; k < 2; k++)
             {
                 var g = new GameObject("Confetti");
-                g.transform.position = pos + right * (k == 0 ? -4.5f : 4.5f);
+                g.transform.position = pos + right * (k == 0 ? -2.2f : 2.2f);
                 g.transform.rotation = Quaternion.LookRotation(Vector3.up + right * (k == 0 ? 0.4f : -0.4f));
                 var ps = g.AddComponent<ParticleSystem>();
                 ps.Stop();

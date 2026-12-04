@@ -301,6 +301,7 @@ namespace Cyclaw
         private TrafficRoad _road; // set while it drives on a main road
         private float _joined, _way, _shift; // road distance = _shift + _way * _s
         private string _why = "";
+        private float _polite;
         /// <summary>For the traffic audit.</summary>
         public string State => $"s{_s:0.0}/{(_st != null ? _st.path.Length : 0):0} w{(_st != null ? _st.width : 0):0.0} st{(_st != null ? _st.GetHashCode() % 1000 : 0)} dir{_dir} v{_v:0.0} wait{_wait:0.0} {(_road != null ? "main" : _why)}";
         public Vector3 Velocity => transform.forward * _v;
@@ -353,6 +354,8 @@ namespace Cyclaw
             Vector3 lp = transform.InverseTransformPoint(gm.player.transform.position);
             if (lp.z > 0f && lp.z < 12f && Mathf.Abs(lp.x) < 1.25f) gap = Mathf.Min(gap, lp.z - 3.1f);
             else if (lp.z > -1f && lp.z < 7f && Mathf.Abs(lp.x) < 2.2f) gap = Mathf.Min(gap, 1.6f); // crawls past a rider
+            if (gm.player.IsHandOut && lp.z > 1.8f && lp.z < 24f && Mathf.Abs(lp.x) < 7f && _polite < 14f) { gap = Mathf.Min(gap, Mathf.Max(0f, lp.z - 6f)); if (_v < 0.3f) { if (_polite <= 0f) gm.CarYielded(); _polite += dt; } }
+            else if (!gm.player.IsHandOut) _polite = Mathf.Max(0f, _polite - dt * 4f);
             if (_road != null) { MainRoad(ref gap); if (_road == null) return; }
             _v = Mathf.MoveTowards(_v, Mathf.Min(_road != null && _s > _joined ? 8.2f : 4.4f, Mathf.Sqrt(Mathf.Max(0f, 5f * gap))), dt * 5f);
             _wait = _v < 0.1f ? _wait + dt : 0f;

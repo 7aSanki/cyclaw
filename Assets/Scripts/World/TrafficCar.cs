@@ -28,6 +28,37 @@ namespace Cyclaw
         public float playerS, playerOff;
         public int playerWay = 1;
         public bool Near => playerOff < 150f;
+
+        // Real traffic comes in groups: a few cars close together, then a lone one, then a quiet moment - each direction for itself
+        private readonly float[] _next = new float[2];
+        private readonly int[] _group = new int[2];
+        private readonly Queue<string> _recent = new Queue<string>();
+
+        public bool MayEnter(int way) => Time.time >= _next[way > 0 ? 0 : 1];
+        public void Entered(int way)
+        {
+            int k = way > 0 ? 0 : 1;
+            if (_group[k] > 0) { _group[k]--; _next[k] = Time.time + Random.Range(2.0f, 4.2f); return; }
+            float r = Random.value;
+            if (r < 0.38f) { _group[k] = Random.Range(1, 4); _next[k] = Time.time + Random.Range(2.2f, 4.0f); }
+            else _next[k] = Time.time + (r < 0.78f ? Random.Range(5f, 11f) : Random.Range(11f, 19f));
+        }
+
+        private static readonly (string id, float street, float avenue)[] Mix =
+        {
+            ("01_JP_Compact_Hatch", 24f, 24f), ("02_JP_Kei_TallWagon", 28f, 18f), ("04_JP_Minivan_MPV", 15f, 18f),
+            ("03_JP_Kei_Truck", 12f, 8f), ("10_JP_Delivery_Van", 12f, 18f), ("09_JP_Tokyo_Taxi", 9f, 14f)
+        };
+
+        /// <summary>What drives here next: the usual mix, but never what just came by.</summary>
+        public string NextModel()
+        {
+            float sum = 0f; foreach (var m in Mix) if (!_recent.Contains(m.id)) sum += lanes.Length > 1 ? m.avenue : m.street;
+            float r = Random.value * sum; string pick = Mix[0].id;
+            foreach (var m in Mix) { if (_recent.Contains(m.id)) continue; pick = m.id; r -= lanes.Length > 1 ? m.avenue : m.street; if (r <= 0f) break; }
+            _recent.Enqueue(pick); if (_recent.Count > 2) _recent.Dequeue();
+            return pick;
+        }
     }
 
     /// <summary>
@@ -101,9 +132,21 @@ namespace Cyclaw
 
         public void Fill(TrafficRoad road, int same, int oncoming, bool police)
         {
+            // A different picture every time: groups and gaps, and a few cars in reserve for the next groups
             int w = road.playerWay;
-            for (int i = 0; i < same; i++) Add(road, w, road.playerS + w * (45f + i * 48f), i, police && i == 0 ? CarKind.Police : CarKind.Normal);
-            for (int i = 0; i < oncoming; i++) Add(road, -w, road.playerS + w * (70f + i * 46f), i + 5, CarKind.Normal);
+            void Row(int way, int n, float from)
+            {
+                float d = from + Random.Range(-12f, 25f); int pack = 0;
+                for (int i = 0; i < n + 2; i++)
+                {
+                    Add(road, way, road.playerS + w * d, i + (way == w ? 0 : 5), police && way == w && i == 0 ? CarKind.Police : CarKind.Normal);
+                    if (pack > 0) { pack--; d += Random.Range(13f, 20f); }
+                    else if (Random.value < 0.35f) { pack = Random.Range(1, 3); d += Random.Range(13f, 20f); }
+                    else d += Random.Range(30f, 85f);
+                }
+            }
+            if (same > 0) Row(w, same, 45f);
+            if (oncoming > 0) Row(-w, oncoming, 65f);
         }
 
         /// <summary>Ordinary cars that find no free place simply wait out of sight until there is one.</summary>
@@ -142,6 +185,23 @@ namespace Cyclaw
             Quaternion q = Quaternion.LookRotation(f * c.Way);
             foreach (var o in Cars) if (o != c && o.OnRoad && Clash(o, p, q, c.Half)) return false;
             return !Physics.CheckBox(p + Vector3.up * 1.2f, new Vector3(0.9f, 0.5f, c.Half + 1f), q, CyclawLayers.ActorMask, QueryTriggerInteraction.Ignore);
+        }
+
+        /// <summary>Is a car of the other phase still moving through this junction?</summary>
+        public bool StillCrossing(TrafficStop at)
+        {
+            foreach (var o in Cars)
+            {
+                if (!o.OnRoad || o.StandingFor > 5f) continue;
+                foreach (var st in o.Road.stops)
+                {
+                    if (st.lights != at.lights || st.cross == at.cross) continue;
+                    float line = o.Way > 0 ? st.fwd : st.back; if (float.IsNaN(line)) continue;
+                    float into = (o.PathS + o.Half * o.Way - line) * o.Way;
+                    if (into > 0.8f && into < st.box + o.Half * 2f) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>The road the rider is on.</summary>
@@ -227,13 +287,13 @@ namespace Cyclaw
         public TrafficRoad Road => _road;
         public Vector3 Velocity => transform.forward * _v;
 
-        private static readonly string[] Town = { "01_JP_Compact_Hatch", "02_JP_Kei_TallWagon", "04_JP_Minivan_MPV", "03_JP_Kei_Truck", "10_JP_Delivery_Van", "02_JP_Kei_TallWagon", "09_JP_Tokyo_Taxi", "01_JP_Compact_Hatch" };
         private VehicleRig _rig;
 
         public void Setup(CyclawGameManager gm, TrafficDirector dir, TrafficRoad road, int way, float s, float lane, int look, CarKind kind)
         {
             _gm = gm; _dir = dir; _road = road; _path = road.path; _way = way; _s = s; Kind = kind;
-            _cruise = kind == CarKind.Police ? 8.2f : kind == CarKind.Garbage ? 7.6f : IsEmergency ? 14f : 9f + look % 4 * 0.7f;
+            _cruise = kind == CarKind.Police ? 8.2f : kind == CarKind.Garbage ? 7.6f : IsEmergency ? 14f : UnityEngine.Random.Range(8.2f, 11.6f);
+            _space = UnityEngine.Random.Range(0.8f, 2.2f);
             _v = _cruise * 0.6f;
             if (IsEmergency) lane = road.lanes.Length > 1 ? road.lanes[1] : 0.75f; // between the cars that moved over and the oncoming side
             _lat = -lane * way; // keep left of the centreline whichever way we travel
@@ -245,26 +305,39 @@ namespace Cyclaw
         // ---------- Visual ----------
         private void Build(int look)
         {
-            string id = Kind == CarKind.Police ? "05_JP_Police_Crown" : Kind == CarKind.Ambulance ? "06_JP_Ambulance_HiMedic" : Kind == CarKind.FireEngine ? "07_JP_Fire_Pumper" : Kind == CarKind.Garbage ? "08_JP_Garbage_Packer" : Town[look % Town.Length];
-            string paint = id[1] == '1' || id[1] == '2' || id[1] == '4' && id[0] == '0' ? VehicleRig.Paints[(look * 5 + _road.lanes.Length * 3 + (_way > 0 ? 1 : 4)) % VehicleRig.Paints.Length] : FixedPaint(id);
-            _rig = VehicleRig.Spawn(id, transform, paint, _gm.CurrentStage.isNightMode);
-            _body = _rig.body; _wheels.AddRange(_rig.wheels); _tailL = _tailR = _rig.tail; _sirenL = _rig.sirenL; _sirenR = _rig.sirenR;
-            _half = _rig.length * 0.5f; _wr = _rig.wheelRadius;
-
             gameObject.layer = CyclawLayers.Car;
-            var box = gameObject.AddComponent<BoxCollider>();
-            box.center = new Vector3(0, _rig.height * 0.5f + 0.12f, 0); box.size = new Vector3(_rig.width, _rig.height - 0.24f, _rig.length);
+            _box = gameObject.AddComponent<BoxCollider>();
             gameObject.AddComponent<Rigidbody>().isKinematic = true;
             _engine = gameObject.AddComponent<AudioSource>();
             _engine.spatialBlend = 1f; _engine.minDistance = 3f; _engine.maxDistance = 45f; _engine.rolloffMode = AudioRolloffMode.Linear;
             _engine.dopplerLevel = 0.6f; _engine.loop = true;
             CyclawAudio.Instance?.AttachEngine(_engine);
+            Dress();
             if (!IsEmergency) return;
             Siren = 999f;
             _siren = gameObject.AddComponent<AudioSource>();
             _siren.spatialBlend = 1f; _siren.minDistance = 9f; _siren.maxDistance = 150f; _siren.rolloffMode = AudioRolloffMode.Linear; _siren.dopplerLevel = 1f; _siren.loop = true;
             CyclawAudio.Instance?.AttachSiren(_siren, Kind == CarKind.FireEngine);
         }
+        private BoxCollider _box;
+
+        // Somebody else drives by: another model, colour, speed and distance each time a car enters the road
+        private void Dress()
+        {
+            string id = Kind == CarKind.Police ? "05_JP_Police_Crown" : Kind == CarKind.Ambulance ? "06_JP_Ambulance_HiMedic" : Kind == CarKind.FireEngine ? "07_JP_Fire_Pumper" : Kind == CarKind.Garbage ? "08_JP_Garbage_Packer" : _road.NextModel();
+            string paint = Kind == CarKind.Normal && (id[1] == '1' || id[1] == '2' || id[1] == '4') ? VehicleRig.Paints[UnityEngine.Random.Range(0, VehicleRig.Paints.Length)] : FixedPaint(id);
+            if (_rig != null && _rig.name == id && Kind != CarKind.Normal) return;
+            if (_rig != null) Destroy(_rig.gameObject);
+            _rig = VehicleRig.Spawn(id, transform, paint, _gm.CurrentStage.isNightMode);
+            _rig.gameObject.SetActive(_shown);
+            _body = _rig.body; _wheels.Clear(); _wheels.AddRange(_rig.wheels); _tailL = _tailR = _rig.tail; _sirenL = _rig.sirenL; _sirenR = _rig.sirenR;
+            _half = _rig.length * 0.5f; _wr = _rig.wheelRadius;
+            _box.center = new Vector3(0, _rig.height * 0.5f + 0.12f, 0); _box.size = new Vector3(_rig.width, _rig.height - 0.24f, _rig.length);
+            if (Kind != CarKind.Normal) return;
+            _cruise = UnityEngine.Random.Range(8.2f, 11.6f) * (id[1] == '3' ? 0.9f : 1f);
+            _space = UnityEngine.Random.Range(0.8f, 2.2f);
+        }
+        private float _space = 1.2f, _yield, _yielding, _flash;
         private float _wr = 0.3f;
 
         /// <summary>Colours that belong to the vehicle, not to its owner.</summary>
@@ -307,6 +380,7 @@ namespace Cyclaw
             _tailL.sharedMaterial = _tailR.sharedMaterial = flash ? Amber : Tail(_brakeLight > 0f && !Hold);
             _pitch = Mathf.Lerp(_pitch, Mathf.Clamp(-acc * 0.5f, -2.5f, 2.5f), 1f - Mathf.Exp(-7f * dt));
 
+            if (_flash > 0f) { _flash -= dt; _rig.Lights(_gm.CurrentStage.isNightMode || _flash > 0f && Mathf.Repeat(_flash, 0.36f) > 0.16f); }
             _hornCd -= dt;
             _blocked = playerAhead && _v < 1.5f && !Hold ? _blocked + dt : 0f;
             if (_blocked > (IsEmergency ? 0.6f : 1.6f) && _hornCd <= 0f) { _hornCd = 6f; _blocked = 0f; CyclawAudio.Instance?.PlayHorn(transform.position); }
@@ -368,7 +442,7 @@ namespace Cyclaw
                     if (o._pull > 0.85f || _swing > 0.85f) continue;
                     if (d > 30f) continue;
                 }
-                float g = d - _half - o._half - 1.2f;
+                float g = d - _half - o._half - _space;
                 if (g < gap) { gap = g; leadV = o._v; }
             }
             float lead = gap;
@@ -405,6 +479,8 @@ namespace Cyclaw
                     bool stop = col == SignalColor.Red || (col == SignalColor.Yellow && d > _v * _v / 7f);
                     // Never drive into a junction that cannot be left again
                     if (!stop && d > -0.3f && leadV < 2f && lead < d + st.box + _half * 2f + 1f) stop = true;
+                    // Green, but somebody who came late is still crossing: let them clear the middle first
+                    if (!stop && d > -0.3f && d < 14f && _dir.StillCrossing(st)) stop = true;
                     if (!stop || d < -0.5f) continue;
                     if (IsEmergency) { if (d < 25f) gap = Mathf.Min(gap, 8f); continue; } // slows down, then goes through
                     gap = Mathf.Min(gap, d + 0.9f);
@@ -441,6 +517,20 @@ namespace Cyclaw
                 }
                 else if (Mathf.Abs(lp.x) < 2.2f && lp.z < 12f) gap = Mathf.Min(gap, Mathf.Max(6f, gap * 0.5f)); // ease past a bicycle
             }
+
+            // A hand is out: let the rider go first. Following cars stay behind, the others stop and flash "after you"
+            if (!IsEmergency && _gm.player.IsHandOut && lp.z > _half && lp.z < 44f && Mathf.Abs(lp.x) < 8.5f && Mathf.Abs(lp.y) < 3f && _yield < 16f)
+            {
+                bool sameWay = Vector3.Dot(_gm.player.transform.forward, transform.forward) > 0.5f && _gm.player.CurrentSpeed > 0.8f;
+                float stop = lp.z - _half - (sameWay ? 3.5f : 5f);
+                if (stop > _v * _v / 9f - 0.5f || _v < 1f)
+                {
+                    gap = Mathf.Min(gap, Mathf.Max(0f, stop)); playerAhead = false; _yielding = 0.4f;
+                    if (_v < 0.4f) { if (_yield <= 0f && !sameWay) { _flash = 1.1f; _gm.CarYielded(); } _yield += dt; }
+                }
+            }
+            else if (!_gm.player.IsHandOut) _yield = Mathf.Max(0f, _yield - dt * 4f);
+            _yielding -= dt;
 
             // Anything else that is really there: people, cats, workers, cars from another road
             float look = Mathf.Clamp(_v * _v / 7f + 3.5f, 4.5f, 17f);
@@ -528,13 +618,16 @@ namespace Cyclaw
         private void Enter()
         {
             if (Time.time < _retry || !_road.Near) return;
-            _retry = Time.time + 0.7f;
+            _retry = Time.time + UnityEngine.Random.Range(0.4f, 1.1f);
+            if (!_road.MayEnter(_way)) return;
             float w = _road.playerWay;
             // On the rider's road cars come from behind or from far ahead, on the others from either side
             float d = _road.playerOff > 45f ? UnityEngine.Random.Range(-170f, 170f) : _way == _road.playerWay ? (UnityEngine.Random.value < 0.8f ? -80f : 190f) : 195f;
             float s = _road.playerS + (d + UnityEngine.Random.Range(-12f, 12f)) * w;
             if (s < 8f || s > _path.Length - 8f) return;
             if (!Unseen(_path.Sample(s, 0f, out _), 62f) || !_dir.Free(this, s)) return;
+            _road.Entered(_way);
+            if (Kind == CarKind.Normal) { _lat = -_road.lanes[UnityEngine.Random.Range(0, _road.lanes.Length)] * _way; if (!_dir.Free(this, s)) return; Dress(); }
             _s = s; _v = _cruise * 0.7f; _yf = _yb = float.NaN;
             OnRoad = true;
             Show(true);
