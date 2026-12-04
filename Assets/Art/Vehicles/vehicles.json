@@ -1,0 +1,82 @@
+[
+ {
+  "id": "01_JP_Compact_Hatch",
+  "paint": "#C9323C",
+  "length": 3.94,
+  "width": 1.695,
+  "height": 1.5,
+  "wheelRadius": 0.305
+ },
+ {
+  "id": "02_JP_Kei_TallWagon",
+  "paint": "#E8DCC4",
+  "length": 3.395,
+  "width": 1.475,
+  "height": 1.79,
+  "wheelRadius": 0.285
+ },
+ {
+  "id": "03_JP_Kei_Truck",
+  "paint": "#F1F2EF",
+  "length": 3.395,
+  "width": 1.475,
+  "height": 1.77,
+  "wheelRadius": 0.275
+ },
+ {
+  "id": "04_JP_Minivan_MPV",
+  "paint": "#28324A",
+  "length": 4.69,
+  "width": 1.695,
+  "height": 1.86,
+  "wheelRadius": 0.325
+ },
+ {
+  "id": "05_JP_Police_Crown",
+  "paint": "#F2F3F2",
+  "length": 4.8,
+  "width": 1.78,
+  "height": 1.46,
+  "wheelRadius": 0.325
+ },
+ {
+  "id": "06_JP_Ambulance_HiMedic",
+  "paint": "#F6F7F7",
+  "length": 5.6,
+  "width": 1.895,
+  "height": 2.3,
+  "wheelRadius": 0.345
+ },
+ {
+  "id": "07_JP_Fire_Pumper",
+  "paint": "#CE2029",
+  "length": 5.9,
+  "width": 1.9,
+  "height": 2.5,
+  "wheelRadius": 0.39
+ },
+ {
+  "id": "08_JP_Garbage_Packer",
+  "paint": "#F3F4F1",
+  "length": 5.75,
+  "width": 1.88,
+  "height": 2.45,
+  "wheelRadius": 0.37
+ },
+ {
+  "id": "09_JP_Tokyo_Taxi",
+  "paint": "#26335E",
+  "length": 4.4,
+  "width": 1.695,
+  "height": 1.75,
+  "wheelRadius": 0.31
+ },
+ {
+  "id": "10_JP_Delivery_Van",
+  "paint": "#F0EDE4",
+  "length": 4.695,
+  "width": 1.695,
+  "height": 1.98,
+  "wheelRadius": 0.32
+ }
+]

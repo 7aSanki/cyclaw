@@ -13,6 +13,8 @@ namespace Cyclaw
     public class KoganeiTown : MonoBehaviour
     {
         public TextAsset data;
+        /// <summary>Ready-made houses and street furniture; may be missing.</summary>
+        public TownKit kit;
         public Material townMat, leafMat, leafMat2, barkMat;
         public Mesh leafMesh, trunkMesh;
 
@@ -21,7 +23,7 @@ namespace Cyclaw
         public static readonly Rect Bounds = Rect.MinMaxRect(-520f, -915f, 760f, 965f);
 
         /// <summary>from / to: the part residents use; it ends at the kerb where the street meets a main road.</summary>
-        public class Street { public float width, from, to; /* carries the through traffic */ public bool main; public Vector3[] pts; public RoadPath path; }
+        public class Street { public float width, from, to; /* carries the through traffic; mouth blocked by a pole or fence */ public bool main, closed; public Vector3[] pts; public RoadPath path; }
         public readonly List<Street> Streets = new List<Street>();
         private readonly Dictionary<Vector2Int, List<(Street st, float s)>> _streetGrid = new Dictionary<Vector2Int, List<(Street, float)>>();
 
@@ -30,6 +32,8 @@ namespace Cyclaw
         private class CellData { public readonly List<Bld> b = new List<Bld>(); public readonly List<Patch> patches = new List<Patch>(); public readonly List<(char k, Vector3 p, float yaw, int seed)> props = new List<(char, Vector3, float, int)>(); }
         private readonly Dictionary<Vector2Int, CellData> _cells = new Dictionary<Vector2Int, CellData>();
         private bool _read;
+        private static readonly List<Vector3> _open = new List<Vector3>();
+        private static bool Open(Vector3 p) { foreach (var o in _open) if ((p.x - o.x) * (p.x - o.x) + (p.z - o.y) * (p.z - o.y) < o.z * o.z) return true; return false; }
 
         public static KoganeiTown Instance { get; private set; }
         private void Awake()
@@ -38,7 +42,8 @@ namespace Cyclaw
             if (townMat != null) townMat = new Material(townMat); // lit windows at night must not edit the asset
         }
 
-        public void SetNight(bool night) { if (townMat != null) townMat.SetColor("_EmissionColor", night ? Color.white * 1.15f : Color.black); }
+        public void SetNight(bool night) { if (kit != null) kit.SetNight(night); if (townMat != null) townMat.SetColor("_EmissionColor", night ? Color.white * 1.15f : Color.black); }
+        private void OnDestroy() { if (kit != null) kit.SetNight(false); }
         private void Start()
         {
             var gm = CyclawGameManager.Instance;
@@ -52,6 +57,7 @@ namespace Cyclaw
         {
             if (_read || data == null) return;
             _read = true;
+            _open.Clear();
             CellData At(Vector2Int k) { if (!_cells.TryGetValue(k, out var c)) _cells[k] = c = new CellData(); return c; }
             foreach (string line in data.text.Split('\n'))
             {
@@ -95,6 +101,7 @@ namespace Cyclaw
                         At(Key(c.x, c.z)).patches.Add(p);
                         break;
                     }
+                    case 'X': _open.Add(new Vector3(F(1), F(2), F(3))); break; // a place without random trees
                     case 'O': // object: kind x y z yaw seed
                         At(Key(F(2), F(4))).props.Add((w[1][0], new Vector3(F(2), F(3), F(4)), F(5), int.Parse(w[6])));
                         break;
@@ -261,13 +268,13 @@ namespace Cyclaw
             Geo solid = new Geo(), flat = new Geo();
             var rng = new System.Random(key.x * 7919 + key.y * 104729);
             var leaves = new List<(Vector3 p, float s)>();
-            foreach (var b in c.b) Building(solid, b);
-            foreach (var p in c.patches) Ground(solid, flat, p, rng, leaves);
-            foreach (var o in c.props) Prop(solid, o.k, o.p, o.yaw, o.seed, leaves);
-
             var root = new GameObject($"Town_{key.x}_{key.y}").transform;
             root.SetParent(transform, false);
             if (!Application.isPlaying) root.gameObject.hideFlags = HideFlags.DontSave;
+            _cell = root;
+            foreach (var p in c.patches) Ground(solid, flat, p, rng, leaves);
+            foreach (var b in c.b) if (!Ready(b, root)) Building(solid, b);
+            foreach (var o in c.props) if (o.k == 'k') Furnish(o.p, o.yaw, o.seed, root); else if (o.k == 'f') { if (Application.isPlaying && kit != null) { var v = new GameObject("Visitors").AddComponent<FestivalVisitors>(); v.transform.SetParent(root, false); v.transform.position = o.p; v.radius = o.seed; } } else Prop(solid, o.k, o.p, o.yaw, o.seed, leaves);
             GameObject Add(string n, Mesh m, Material mat)
             {
                 var g = new GameObject(n);
@@ -298,6 +305,108 @@ namespace Cyclaw
             var tm = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, name = "TownTrunks" };
             tm.CombineMeshes(ta.ToArray());
             Add("TownTrunks", tm, barkMat).AddComponent<MeshCollider>().sharedMesh = tm;
+        }
+
+        // A ready-made building on the surveyed plot, its front to the nearest street
+        private bool Ready(Bld b, Transform root)
+        {
+            if (kit == null || b.p.Length < 4) return false;
+            float area = 0f, best = float.MaxValue, w = 0f, d = 0f; Vector2 ax = Vector2.right, mid = Vector2.zero;
+            for (int i = 0; i < b.p.Length; i++) { Vector2 p = b.p[i], q = b.p[(i + 1) % b.p.Length]; area += p.x * q.y - q.x * p.y; }
+            area = Mathf.Abs(area) * 0.5f;
+            for (int i = 0; i < b.p.Length; i++)
+            {
+                Vector2 u = b.p[(i + 1) % b.p.Length] - b.p[i]; if (u.sqrMagnitude < 1f) continue; u.Normalize();
+                Vector2 v = new Vector2(-u.y, u.x); float a0 = 1e9f, a1 = -1e9f, c0 = 1e9f, c1 = -1e9f;
+                foreach (var p in b.p) { float a = Vector2.Dot(p, u), c = Vector2.Dot(p, v); a0 = Mathf.Min(a0, a); a1 = Mathf.Max(a1, a); c0 = Mathf.Min(c0, c); c1 = Mathf.Max(c1, c); }
+                if ((a1 - a0) * (c1 - c0) >= best) continue;
+                best = (a1 - a0) * (c1 - c0); w = a1 - a0; d = c1 - c0; ax = u; mid = u * ((a0 + a1) * 0.5f) + v * ((c0 + c1) * 0.5f);
+            }
+            if (best < 18f) return false;
+            float full = area / best;
+
+            Vector2 to = Vector2.down; float near = 70f; bool onMain = false;
+            var k = new Vector2Int(Mathf.FloorToInt(mid.x / 40f), Mathf.FloorToInt(mid.y / 40f));
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+                if (_streetGrid.TryGetValue(k + new Vector2Int(x, z), out var l))
+                    foreach (var (st, s) in l)
+                    {
+                        if (st.width < 3.9f) continue;
+                        for (float t = -6f; t <= 6f; t += 3f)
+                        {
+                            Vector3 q = st.path.Sample(Mathf.Clamp(s + t, 0f, st.path.Length), 0f, out _);
+                            Vector2 r = new Vector2(q.x, q.z) - mid; float m = r.magnitude - st.width * 0.5f - (st.main ? 4f : 0f); // main roads win at corners
+                            if (m < near) { near = m; to = r; onMain = st.main; }
+                        }
+                    }
+            Vector2 ay = new Vector2(-ax.y, ax.x), f = ay; float dot = Mathf.Abs(Vector2.Dot(to, ay)) / d, dotx = Mathf.Abs(Vector2.Dot(to, ax)) / w;
+            bool side = dotx > dot;
+            f = side ? ax * Mathf.Sign(Vector2.Dot(to, ax)) : ay * Mathf.Sign(Vector2.Dot(to, ay));
+            float fw = side ? d : w, fd = side ? w : d;
+            int pickSeed = b.seed + Mathf.RoundToInt(mid.x * 3f + mid.y * 7f) % 97 + 97;
+            Vector2 r2 = new Vector2(f.y, -f.x); // right hand side seen from the building
+            float slim = full > 0.8f ? 1f : 0.9f;
+            if (full > 0.62f)
+            {
+                var e = kit.Match(fw * slim, fd * slim, b.floors, b.shop, pickSeed, out Vector3 scale);
+                if (e != null) { Stand(e, mid, f, b.y, scale, root); return true; }
+            }
+            if (best < 75f) return false;
+
+            // A big plot: a row of buildings along the street, and another behind it when the plot is deep
+            var rng = new System.Random(pickSeed);
+            bool shops = onMain && near < 26f; int rows = fd > 27f ? 2 : 1; float deep = fd / rows, covered = 0f;
+            var set = new List<(TownKit.Building e, Vector2 c, Vector2 f, Vector3 s)>();
+            for (int row = 0; row < rows; row++)
+            {
+                Vector2 face = row == 0 ? f : -f;
+                float at = -fw * 0.5f, line = fd * 0.5f - row * fd;
+                while (fw * 0.5f - at > 4.2f)
+                {
+                    float left = fw * 0.5f - at; TownKit.Building best2 = null; float bs = 99f;
+                    foreach (var k2 in kit.buildings)
+                    {
+                        float z = deep / k2.d; if (k2.name == "machiya" && rng.Next(3) > 0) continue;
+                        if (k2.w * 0.86f > left || z < 0.72f || k2.home && (b.floors > 3 || shops) || Mathf.Abs(k2.floors - b.floors) > 4) continue;
+                        float s = (z > 1.3f ? (z - 1.3f) * 0.8f : 0f) + Mathf.Abs(k2.floors - b.floors) * 0.14f + (shops && row == 0 && !k2.shop ? 0.35f : 0f) + (float)rng.NextDouble() * 0.75f;
+                        if (s < bs) { bs = s; best2 = k2; }
+                    }
+                    if (best2 == null) break;
+                    float w2 = best2.w; if (left - w2 < 4.2f) w2 = Mathf.Min(left, best2.w * 1.2f);
+                    float d2 = Mathf.Min(deep, best2.d * 1.2f);
+                    Vector2 c = mid + r2 * (at + w2 * 0.5f) + f * (row == 0 ? line - d2 * 0.5f : -fd * 0.5f + d2 * 0.5f);
+                    int inside = 0; foreach (var q in new[] { c, c + r2 * w2 * 0.42f + f * d2 * 0.42f, c - r2 * w2 * 0.42f + f * d2 * 0.42f, c + r2 * w2 * 0.42f - f * d2 * 0.42f, c - r2 * w2 * 0.42f - f * d2 * 0.42f }) if (Inside(q, b.p)) inside++;
+                    if (inside >= 4) { set.Add((best2, c, face, new Vector3(w2 / best2.w, 1f, d2 / best2.d))); covered += w2 * d2; at += w2 + (rng.Next(3) == 0 ? 0.5f : 0.12f); }
+                    else at += 3f;
+                }
+            }
+            if (covered < area * 0.42f) return false;
+            foreach (var q in set) Stand(q.e, q.c, q.f, b.y, q.s, root);
+            return true;
+        }
+
+        private static bool Inside(Vector2 p, Vector2[] r)
+        {
+            bool c = false;
+            for (int i = 0, j = r.Length - 1; i < r.Length; j = i++) if (r[i].y > p.y != r[j].y > p.y && p.x < (r[j].x - r[i].x) * (p.y - r[i].y) / (r[j].y - r[i].y) + r[i].x) c = !c;
+            return c;
+        }
+
+        private static void Stand(TownKit.Building e, Vector2 c, Vector2 f, float y, Vector3 scale, Transform root)
+        {
+            var g = Instantiate(e.prefab, new Vector3(c.x, y, c.y), Quaternion.LookRotation(new Vector3(f.x, 0, f.y)), root);
+            g.name = "House"; g.transform.localScale = scale;
+            if (!Application.isPlaying) g.hideFlags = HideFlags.DontSave;
+        }
+
+        private void Furnish(Vector3 p, float yaw, int id, Transform root)
+        {
+            if (kit == null || id < 0 || id >= TownKit.PropIds.Length) return;
+            var e = kit.Find(TownKit.PropIds[id]);
+            if (e == null) return;
+            var g = Instantiate(e.prefab, p, Quaternion.Euler(0, yaw, 0), root);
+            g.name = "Prop_" + e.id;
+            if (!Application.isPlaying) g.hideFlags = HideFlags.DontSave;
         }
 
         private static void Building(Geo g, Bld b)
@@ -395,18 +504,14 @@ namespace Cyclaw
             for (int i = 0; i < 3; i++) g.Box(P(mid - ax * (3.5f + i * 1.3f), top), q0, new Vector3(0.95f, 0.8f, 0.6f), 12);
         }
 
+        private static Transform _cell; // parent of what the current cell places
+        private static readonly string[] Parked = { "01_JP_Compact_Hatch", "02_JP_Kei_TallWagon", "04_JP_Minivan_MPV", "02_JP_Kei_TallWagon", "01_JP_Compact_Hatch", "03_JP_Kei_Truck", "04_JP_Minivan_MPV", "02_JP_Kei_TallWagon", "01_JP_Compact_Hatch", "10_JP_Delivery_Van" };
+
         private static void Car(Geo g, Vector3 p, Quaternion q, int seed)
         {
-            int[] paint = { 12, 17, 20, 18, 13, 14, 12, 16, 15, 27 };
-            int c = paint[seed % paint.Length];
-            bool van = seed % 4 == 1;
-            float len = van ? 3.4f : 3.7f + seed % 3 * 0.25f;
-            g.Box(p + Vector3.up * 0.28f, q, new Vector3(1.6f, 0.62f, len), c, 0.97f, 0.97f);
-            g.Box(p + Vector3.up * 0.88f + q * new Vector3(0, 0, -0.15f), q, new Vector3(1.5f, van ? 0.82f : 0.56f, len * (van ? 0.86f : 0.60f)), 19, 0.86f, van ? 0.92f : 0.72f);
-            g.Box(p + Vector3.up * (van ? 1.68f : 1.42f) + q * new Vector3(0, 0, -0.15f), q, new Vector3(1.3f, 0.06f, len * (van ? 0.79f : 0.45f)), c);
-            foreach (float x in new[] { -0.74f, 0.74f }) foreach (float z in new[] { -0.32f, 0.32f }) g.Box(p + q * new Vector3(x, 0f, z * len), q, new Vector3(0.2f, 0.58f, 0.58f), 18, 1f, 0.6f);
-            g.Box(p + q * new Vector3(-0.55f, 0.6f, len * 0.5f), q, new Vector3(0.3f, 0.16f, 0.05f), 29); g.Box(p + q * new Vector3(0.55f, 0.6f, len * 0.5f), q, new Vector3(0.3f, 0.16f, 0.05f), 29);
-            g.Box(p + q * new Vector3(-0.6f, 0.62f, -len * 0.5f), q, new Vector3(0.2f, 0.2f, 0.05f), 28); g.Box(p + q * new Vector3(0.6f, 0.62f, -len * 0.5f), q, new Vector3(0.2f, 0.2f, 0.05f), 28);
+            string id = Parked[seed % Parked.Length];
+            var c = VehicleRig.Park(id, _cell, p, q, id[1] == '3' || id[0] == '1' ? TrafficCar.FixedPaint(id) : VehicleRig.Paints[seed / 7 % VehicleRig.Paints.Length]);
+            if (!Application.isPlaying) c.hideFlags = HideFlags.DontSave;
         }
 
         private static bool Inside(Vector3 q, Vector3[] r)
@@ -474,7 +579,7 @@ namespace Cyclaw
             {
                 Vector3 q = new Vector3(Mathf.Lerp(lo.x, hi.x, (float)rng.NextDouble()), c.y, Mathf.Lerp(lo.z, hi.z, (float)rng.NextDouble()));
                 float ed = EdgeDist(q, p.p);
-                if (!Inside(q, p.p) || ed < 1f || (p.kind == 'S' && ed > 4f)) continue;
+                if (Open(q) || !Inside(q, p.p) || ed < 1f || (p.kind == 'S' && ed > 4f)) continue;
                 // Height from the nearest outline point keeps trees on the slope
                 float y = c.y, bd = 1e9f; foreach (var v in p.p) { float dd = (v - q).sqrMagnitude; if (dd < bd) { bd = dd; y = v.y; } }
                 leaves.Add((new Vector3(q.x, y - 0.05f, q.z), 0.85f + (float)rng.NextDouble() * 0.5f));

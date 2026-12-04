@@ -227,7 +227,8 @@ namespace Cyclaw
         public TrafficRoad Road => _road;
         public Vector3 Velocity => transform.forward * _v;
 
-        private static readonly string[] Paints = { "#F4F2EC", "#E6533C", "#4FA3D9", "#F2C14E", "#7BBF8E", "#B7C0CA", "#F3A0B5", "#39506E", "#FFFFFF", "#8AD0C6" };
+        private static readonly string[] Town = { "01_JP_Compact_Hatch", "02_JP_Kei_TallWagon", "04_JP_Minivan_MPV", "03_JP_Kei_Truck", "10_JP_Delivery_Van", "02_JP_Kei_TallWagon", "09_JP_Tokyo_Taxi", "01_JP_Compact_Hatch" };
+        private VehicleRig _rig;
 
         public void Setup(CyclawGameManager gm, TrafficDirector dir, TrafficRoad road, int way, float s, float lane, int look, CarKind kind)
         {
@@ -236,162 +237,38 @@ namespace Cyclaw
             _v = _cruise * 0.6f;
             if (IsEmergency) lane = road.lanes.Length > 1 ? road.lanes[1] : 0.75f; // between the cars that moved over and the oncoming side
             _lat = -lane * way; // keep left of the centreline whichever way we travel
-            if (kind == CarKind.Normal || kind == CarKind.Police) Build(look, kind == CarKind.Police); else BuildTruck();
+            Build(look);
             _yf = _yb = float.NaN;
             Pose(0f);
         }
 
-        private static Material Mat(string key, string hex, float smooth = 0.5f) => CyclawPalette.GetLitMaterial("Truck_" + key, CyclawPalette.Hex(hex), smooth, 0.05f);
-
-        // Ambulance, pump engine and refuse truck share the chassis code
-        private void BuildTruck()
+        // ---------- Visual ----------
+        private void Build(int look)
         {
-            _body = new GameObject("Body").transform;
-            _body.SetParent(transform, false);
-            Material dark = CyclawPalette.GetLitMaterial("CarDark", CyclawPalette.Hex("#23272F"), 0.35f), glass = CyclawPalette.GetLitMaterial("CarGlass2", CyclawPalette.Hex("#34506B"), 0.92f, 0.1f);
-            Material lamp = CyclawPalette.GetLitMaterial("CarHeadlamp", CyclawPalette.Hex("#FFF8E0"), 0.8f, 0f, CyclawPalette.HeadlightWarm * (_gm.CurrentStage.isNightMode ? 4f : 0.7f));
-            Transform B(string n, Vector3 p, Vector3 sz, float r, Material m, float tx = 1f, float tz = 1f) => CyclawMesh.Box(n, _body, p, sz, r, m, tx, tz);
-            float w = 1.9f, len = Kind == CarKind.Ambulance ? 5.2f : Kind == CarKind.FireEngine ? 6.2f : 5.8f, barY, barZ;
-            if (Kind == CarKind.Ambulance)
-            {
-                Material white = Mat("AmbWhite", "#F7F8FA", 0.7f), red = Mat("AmbRed", "#E2262E", 0.6f);
-                B("Box", new Vector3(0, 1.42f, -0.45f), new Vector3(w, 1.95f, 4.2f), 0.16f, white, 0.96f, 0.98f);
-                B("Nose", new Vector3(0, 0.95f, 1.95f), new Vector3(w * 0.97f, 1.05f, 1.2f), 0.2f, white, 0.96f, 0.75f);
-                B("Screen", new Vector3(0, 1.75f, 1.52f), new Vector3(w * 0.92f, 0.8f, 0.6f), 0.12f, glass, 0.94f, 0.5f);
-                B("Stripe", new Vector3(0, 1.12f, -0.05f), new Vector3(w * 1.012f, 0.26f, 4.9f), 0.05f, red);
-                foreach (float x in new[] { -1f, 1f })
-                {
-                    B("SideGlass", new Vector3(x * w * 0.487f, 1.82f, 0.3f), new Vector3(0.05f, 0.5f, 1.1f), 0.02f, glass);
-                    B("CrossV", new Vector3(x * w * 0.494f, 1.75f, -1.5f), new Vector3(0.03f, 0.62f, 0.2f), 0.01f, red);
-                    B("CrossH", new Vector3(x * w * 0.494f, 1.75f, -1.5f), new Vector3(0.03f, 0.2f, 0.62f), 0.01f, red);
-                }
-                barY = 2.5f; barZ = 1.2f;
-            }
-            else if (Kind == CarKind.FireEngine)
-            {
-                Material red = Mat("FireRed", "#D81F26", 0.75f), silver = Mat("FireSilver", "#C9D0D7", 0.7f), white = Mat("FireWhite", "#F4F5F7", 0.6f);
-                B("Cab", new Vector3(0, 1.45f, 2.0f), new Vector3(w, 1.9f, 2.1f), 0.16f, red, 0.96f, 0.94f);
-                B("Screen", new Vector3(0, 1.85f, 2.06f), new Vector3(w * 0.95f, 0.75f, 2.06f), 0.1f, glass, 0.98f, 0.96f);
-                B("Tank", new Vector3(0, 1.3f, -1.1f), new Vector3(w, 1.6f, 3.9f), 0.08f, red);
-                foreach (float x in new[] { -1f, 1f }) for (int i = 0; i < 3; i++) B("Shutter", new Vector3(x * w * 0.497f, 1.35f, 0.25f - i * 1.25f), new Vector3(0.04f, 1.15f, 1.1f), 0.015f, silver);
-                B("Band", new Vector3(0, 0.66f, 0f), new Vector3(w * 1.01f, 0.16f, len * 0.98f), 0.04f, white);
-                foreach (float x in new[] { -0.35f, 0.35f }) B("Rail", new Vector3(x, 2.32f, -0.9f), new Vector3(0.07f, 0.07f, 4.2f), 0.02f, silver);
-                for (int i = 0; i < 9; i++) B("Rung", new Vector3(0, 2.32f, 0.9f - i * 0.45f), new Vector3(0.7f, 0.05f, 0.05f), 0.02f, silver);
-                barY = 2.52f; barZ = 2.1f;
-            }
-            else
-            {
-                Material cab = Mat("GarbCab", "#F5F6F2", 0.6f), green = Mat("GarbGreen", "#37A36B", 0.5f), pale = Mat("GarbPale", "#CFEBD8", 0.5f);
-                B("Cab", new Vector3(0, 1.28f, 2.1f), new Vector3(w * 0.95f, 1.6f, 1.6f), 0.16f, cab, 0.95f, 0.88f);
-                B("Screen", new Vector3(0, 1.62f, 2.16f), new Vector3(w * 0.9f, 0.62f, 1.56f), 0.1f, glass, 0.96f, 0.9f);
-                B("Hopper", new Vector3(0, 1.5f, -0.55f), new Vector3(w, 1.75f, 3.5f), 0.22f, green, 0.94f, 0.97f);
-                B("Band", new Vector3(0, 1.25f, -0.55f), new Vector3(w * 1.01f, 0.3f, 3.52f), 0.06f, pale);
-                B("Back", new Vector3(0, 1.35f, -2.5f), new Vector3(w * 0.98f, 1.7f, 0.75f), 0.16f, green, 0.96f, 0.5f);
-                B("Mouth", new Vector3(0, 1.05f, -2.84f), new Vector3(w * 0.8f, 0.85f, 0.12f), 0.04f, dark);
-                B("Step", new Vector3(0, 0.42f, -2.95f), new Vector3(w * 0.9f, 0.08f, 0.35f), 0.02f, dark);
-                barY = 2.2f; barZ = 2.1f;
-            }
-            _half = len * 0.5f;
-            B("Chassis", new Vector3(0, 0.5f, 0), new Vector3(w * 0.8f, 0.3f, len * 0.95f), 0.06f, dark);
-            B("BumperF", new Vector3(0, 0.45f, _half - 0.04f), new Vector3(w * 0.97f, 0.28f, 0.16f), 0.06f, dark);
-            foreach (float x in new[] { -1f, 1f })
-            {
-                ChunkyCharacter.Part("HeadLamp", PrimitiveType.Sphere, _body, new Vector3(x * w * 0.36f, 0.78f, _half - 0.06f), new Vector3(0.3f, 0.22f, 0.14f), lamp);
-                var tail = B("TailLamp", new Vector3(x * w * 0.42f, 0.72f, -_half + 0.02f), new Vector3(0.2f, 0.26f, 0.08f), 0.035f, Tail(false)).GetComponent<Renderer>();
-                if (x < 0) _tailL = tail; else _tailR = tail;
-            }
-            B("BarBase", new Vector3(0, barY, barZ), new Vector3(1.3f, 0.08f, 0.3f), 0.03f, dark);
-            _sirenL = B("SirenL", new Vector3(-0.36f, barY + 0.12f, barZ), new Vector3(0.56f, 0.18f, 0.26f), 0.07f, SirenMat(0.4f)).GetComponent<Renderer>();
-            _sirenR = B("SirenR", new Vector3(0.36f, barY + 0.12f, barZ), new Vector3(0.56f, 0.18f, 0.26f), 0.07f, SirenMat(0.4f)).GetComponent<Renderer>();
-            Finish(w, len, 0.38f, 2.0f);
+            string id = Kind == CarKind.Police ? "05_JP_Police_Crown" : Kind == CarKind.Ambulance ? "06_JP_Ambulance_HiMedic" : Kind == CarKind.FireEngine ? "07_JP_Fire_Pumper" : Kind == CarKind.Garbage ? "08_JP_Garbage_Packer" : Town[look % Town.Length];
+            string paint = id[1] == '1' || id[1] == '2' || id[1] == '4' && id[0] == '0' ? VehicleRig.Paints[(look * 5 + _road.lanes.Length * 3 + (_way > 0 ? 1 : 4)) % VehicleRig.Paints.Length] : FixedPaint(id);
+            _rig = VehicleRig.Spawn(id, transform, paint, _gm.CurrentStage.isNightMode);
+            _body = _rig.body; _wheels.AddRange(_rig.wheels); _tailL = _tailR = _rig.tail; _sirenL = _rig.sirenL; _sirenR = _rig.sirenR;
+            _half = _rig.length * 0.5f; _wr = _rig.wheelRadius;
+
+            gameObject.layer = CyclawLayers.Car;
+            var box = gameObject.AddComponent<BoxCollider>();
+            box.center = new Vector3(0, _rig.height * 0.5f + 0.12f, 0); box.size = new Vector3(_rig.width, _rig.height - 0.24f, _rig.length);
+            gameObject.AddComponent<Rigidbody>().isKinematic = true;
+            _engine = gameObject.AddComponent<AudioSource>();
+            _engine.spatialBlend = 1f; _engine.minDistance = 3f; _engine.maxDistance = 45f; _engine.rolloffMode = AudioRolloffMode.Linear;
+            _engine.dopplerLevel = 0.6f; _engine.loop = true;
+            CyclawAudio.Instance?.AttachEngine(_engine);
             if (!IsEmergency) return;
             Siren = 999f;
             _siren = gameObject.AddComponent<AudioSource>();
             _siren.spatialBlend = 1f; _siren.minDistance = 9f; _siren.maxDistance = 150f; _siren.rolloffMode = AudioRolloffMode.Linear; _siren.dopplerLevel = 1f; _siren.loop = true;
             CyclawAudio.Instance?.AttachSiren(_siren, Kind == CarKind.FireEngine);
         }
+        private float _wr = 0.3f;
 
-        // Wheels, collider and engine sound, the same for every vehicle
-        private void Finish(float w, float len, float wr, float height)
-        {
-            Material dark = CyclawPalette.GetLitMaterial("CarDark", CyclawPalette.Hex("#23272F"), 0.35f), chrome = CyclawPalette.GetLitMaterial("CarHub", CyclawPalette.Hex("#D5DBE2"), 0.75f, 0.5f);
-            float wz = len * 0.5f - 0.66f - (wr - 0.3f) * 3f;
-            foreach (var p in new[] { new Vector3(-w * 0.46f, wr, wz), new Vector3(w * 0.46f, wr, wz), new Vector3(-w * 0.46f, wr, -wz), new Vector3(w * 0.46f, wr, -wz) })
-            {
-                var wheel = new GameObject("Wheel").transform;
-                wheel.SetParent(transform, false); wheel.localPosition = p;
-                ChunkyCharacter.Part("Tyre", PrimitiveType.Cylinder, wheel, Vector3.zero, new Vector3(wr * 2, 0.105f, wr * 2), dark, Quaternion.Euler(0, 0, 90));
-                ChunkyCharacter.Part("Hub", PrimitiveType.Cylinder, wheel, Vector3.zero, new Vector3(wr * 1.15f, 0.11f, wr * 1.15f), chrome, Quaternion.Euler(0, 0, 90));
-                CyclawMesh.Box("Spoke", wheel, Vector3.zero, new Vector3(0.235f, wr * 1.05f, 0.07f), 0.02f, dark);
-                _wheels.Add(wheel);
-            }
-            gameObject.layer = CyclawLayers.Car;
-            var box = gameObject.AddComponent<BoxCollider>();
-            box.center = new Vector3(0, height * 0.5f + 0.2f, 0); box.size = new Vector3(w, height, len);
-            gameObject.AddComponent<Rigidbody>().isKinematic = true;
-            _engine = gameObject.AddComponent<AudioSource>();
-            _engine.spatialBlend = 1f; _engine.minDistance = 3f; _engine.maxDistance = 45f; _engine.rolloffMode = AudioRolloffMode.Linear;
-            _engine.dopplerLevel = 0.6f; _engine.loop = true;
-            CyclawAudio.Instance?.AttachEngine(_engine);
-        }
-
-        // ---------- Visual ----------
-        private void Build(int look, bool police)
-        {
-            int kind = police ? 0 : look % 4; // 0 compact, 1 kei box van, 2 kei truck, 3 compact (tall)
-            Color paint = police ? CyclawPalette.PoliceWhite : CyclawPalette.Hex(Paints[look % Paints.Length]);
-            Material body = CyclawPalette.GetLitMaterial("CarPaint_" + ColorUtility.ToHtmlStringRGB(paint), paint, 0.72f, 0.05f);
-            Material dark = CyclawPalette.GetLitMaterial("CarDark", CyclawPalette.Hex("#23272F"), 0.35f);
-            Material glass = CyclawPalette.GetLitMaterial("CarGlass2", CyclawPalette.Hex("#34506B"), 0.92f, 0.1f);
-            Material lamp = CyclawPalette.GetLitMaterial("CarHeadlamp", CyclawPalette.Hex("#FFF8E0"), 0.8f, 0f, CyclawPalette.HeadlightWarm * (_gm.CurrentStage.isNightMode ? 4f : 0.7f));
-            _body = new GameObject("Body").transform;
-            _body.SetParent(transform, false);
-
-            float len = kind == 0 ? 3.9f : kind == 3 ? 3.5f : 3.35f, w = 1.58f;
-            _half = len * 0.5f;
-            if (kind == 2)
-            {
-                CyclawMesh.Box("Cab", _body, new Vector3(0, 1.08f, len * 0.5f - 0.62f), new Vector3(w, 1.45f, 1.2f), 0.2f, body, 0.92f, 0.82f);
-                CyclawMesh.Box("Screen", _body, new Vector3(0, 1.36f, len * 0.5f - 0.60f), new Vector3(w * 0.95f, 0.55f, 1.14f), 0.1f, glass, 0.95f, 0.85f);
-                CyclawMesh.Box("Bed", _body, new Vector3(0, 0.72f, -0.62f), new Vector3(w, 0.14f, 2.1f), 0.05f, body);
-                foreach (float x in new[] { -1f, 1f }) CyclawMesh.Box("Side", _body, new Vector3(x * (w * 0.5f - 0.03f), 0.92f, -0.62f), new Vector3(0.06f, 0.32f, 2.1f), 0.025f, body);
-                CyclawMesh.Box("Gate", _body, new Vector3(0, 0.92f, -len * 0.5f + 0.03f), new Vector3(w, 0.32f, 0.06f), 0.025f, body);
-                CyclawMesh.Box("Cargo1", _body, new Vector3(-0.3f, 1.05f, -0.4f), new Vector3(0.7f, 0.5f, 0.7f), 0.04f, CyclawPalette.GetLitMaterial("Cardboard", CyclawPalette.Hex("#C99B62"), 0.1f));
-                CyclawMesh.Box("Cargo2", _body, new Vector3(0.38f, 0.98f, -1.0f), new Vector3(0.55f, 0.38f, 0.6f), 0.04f, CyclawPalette.GetLitMaterial("CargoGreen", CyclawPalette.Hex("#5C9E62"), 0.1f));
-            }
-            else
-            {
-                float h = kind == 0 ? 0.74f : 0.86f, top = kind == 1 ? 0.95f : 0.72f;
-                CyclawMesh.Box("Lower", _body, new Vector3(0, 0.26f + h * 0.5f, 0), new Vector3(w, h, len), 0.2f, body, 0.96f, 0.97f);
-                float cz = kind == 1 ? -0.12f : -0.18f, cl = kind == 1 ? len * 0.88f : len * 0.64f;
-                float cy = 0.26f + h + top * 0.5f - 0.10f;
-                CyclawMesh.Box("Glass", _body, new Vector3(0, cy - 0.03f, cz), new Vector3(w * 0.955f, top, cl), 0.16f, glass, 0.88f, kind == 1 ? 0.9f : 0.74f);
-                CyclawMesh.Box("Roof", _body, new Vector3(0, cy + top * 0.5f - 0.06f, cz), new Vector3(w * 0.87f, 0.13f, cl * (kind == 1 ? 0.92f : 0.78f)), 0.06f, body);
-                foreach (float x in new[] { -1f, 1f })
-                {
-                    CyclawMesh.Box("Pillar", _body, new Vector3(x * w * 0.452f, cy - 0.02f, cz - 0.05f), new Vector3(0.05f, top * 0.95f, 0.10f), 0.02f, body, 1f, 1f, Quaternion.Euler(0, 0, x * 7f));
-                    CyclawMesh.Box("Mirror", _body, new Vector3(x * (w * 0.5f + 0.09f), 1.05f, cz + cl * 0.42f), new Vector3(0.16f, 0.13f, 0.1f), 0.045f, body);
-                }
-                if (police)
-                {
-                    CyclawMesh.Box("Black", _body, new Vector3(0, 0.49f, 0), new Vector3(w * 1.008f, 0.44f, len * 1.004f), 0.19f, dark);
-                    CyclawMesh.Box("BarBase", _body, new Vector3(0, cy + top * 0.5f + 0.06f, cz), new Vector3(1.0f, 0.08f, 0.24f), 0.03f, dark);
-                    _sirenL = CyclawMesh.Box("SirenL", _body, new Vector3(-0.27f, cy + top * 0.5f + 0.17f, cz), new Vector3(0.44f, 0.16f, 0.22f), 0.06f, SirenMat(0.4f)).GetComponent<Renderer>();
-                    _sirenR = CyclawMesh.Box("SirenR", _body, new Vector3(0.27f, cy + top * 0.5f + 0.17f, cz), new Vector3(0.44f, 0.16f, 0.22f), 0.06f, SirenMat(0.4f)).GetComponent<Renderer>();
-                }
-            }
-            CyclawMesh.Box("BumperF", _body, new Vector3(0, 0.42f, len * 0.5f - 0.02f), new Vector3(w * 0.96f, 0.22f, 0.14f), 0.06f, dark);
-            CyclawMesh.Box("BumperR", _body, new Vector3(0, 0.42f, -len * 0.5f + 0.02f), new Vector3(w * 0.96f, 0.22f, 0.14f), 0.06f, dark);
-            foreach (float x in new[] { -1f, 1f })
-            {
-                ChunkyCharacter.Part("HeadLamp", PrimitiveType.Sphere, _body, new Vector3(x * w * 0.35f, 0.74f, len * 0.5f - 0.03f), new Vector3(0.28f, 0.22f, 0.14f), lamp);
-                var tail = CyclawMesh.Box("TailLamp", _body, new Vector3(x * w * 0.41f, 0.80f, -len * 0.5f + 0.01f), new Vector3(0.2f, 0.28f, 0.08f), 0.035f, Tail(false)).GetComponent<Renderer>();
-                if (x < 0) _tailL = tail; else _tailR = tail;
-            }
-            CyclawMesh.Quad("PlateR", _body, new Vector3(0, 0.62f, -len * 0.5f - 0.025f), new Vector2(0.36f, 0.18f), "plate", false);
-
-            Finish(w, len, 0.30f, 1.3f);
-        }
+        /// <summary>Colours that belong to the vehicle, not to its owner.</summary>
+        public static string FixedPaint(string id) => id.StartsWith("07") ? "#CE2029" : id.StartsWith("09") ? "#26335E" : id.StartsWith("10") ? "#F0EDE4" : "#F3F4F2";
 
         private static Material Tail(bool on) => CyclawPalette.GetLitMaterial(on ? "TailOn" : "TailOff", CyclawPalette.Hex("#C8202E"), 0.6f, 0f, CyclawPalette.Hex("#FF2030") * (on ? 3.5f : 0.35f));
         private static Material SirenMat(float e) => CyclawPalette.GetLitMaterial("Siren" + Mathf.RoundToInt(e * 10), CyclawPalette.DangerRed, 0.7f, 0f, CyclawPalette.DangerRed * e);
@@ -401,8 +278,7 @@ namespace Cyclaw
         {
             if (_shown == on) return;
             _shown = on;
-            _body.gameObject.SetActive(on);
-            foreach (var w in _wheels) w.gameObject.SetActive(on);
+            _rig.gameObject.SetActive(on);
             GetComponent<BoxCollider>().enabled = on;
             if (_engine != null) _engine.mute = !on;
         }
@@ -683,7 +559,7 @@ namespace Cyclaw
             _yf = Y(a, _yf); _yb = Y(b, _yb);
             a.y = _yf; b.y = _yb; p.y = (_yf + _yb) * 0.5f;
             transform.SetPositionAndRotation(p, Quaternion.LookRotation(a - b, Vector3.up));
-            _spin = (_spin + _v / 0.30f * Mathf.Rad2Deg * dt) % 360f;
+            _spin = (_spin + _v / _wr * Mathf.Rad2Deg * dt) % 360f;
             foreach (var w in _wheels) w.localRotation = Quaternion.Euler(_spin, 0, 0);
             _body.localRotation = Quaternion.Euler(-_pitch * -1f, 0, 0);
             _body.localPosition = new Vector3(0, Mathf.Sin(Time.time * 11f + _cruise) * 0.004f, 0);

@@ -81,6 +81,9 @@ namespace Cyclaw
         public event System.Action<float, IRoadActor> OnCrashed;
         public event System.Action OnRecoverRequested;
 
+        /// <summary>A play-test robot is riding.</summary>
+        public bool DebugDriven => _dbg;
+
         public void SetDebugInput(bool active, float throttle = 0f, float steer = 0f, bool crawl = false)
         {
             _dbg = active; _dbgThrottle = throttle; _dbgSteer = steer; _dbgCrawl = crawl;
@@ -494,8 +497,6 @@ namespace Cyclaw
             _bellWindow = 2.4f;
             if (++_bellCount >= 4) { _bellCount = 0; OnBellAbused?.Invoke(); }
         }
-
-        public float GetCameraLookPeekYaw() => _lookYaw * 0.82f;
 
         private float _lookVel, _boost;
         /// <summary>A snack from the convenience store: a little more power for a while.</summary>

@@ -80,6 +80,7 @@ namespace Cyclaw.EditorTools
             {
                 var c = V(b.center.x, b.center.z);
                 if (In(c, LotPlan) || In(c, AsahiPlan) || In(c, SevenPlan) || Edge2(c, AsahiPlan) < 4f || Edge2(c, SevenPlan) < 3f) return true;
+                if (CyclawKitImport.Load() != null) return true; // surveyed houses with real fronts stand here instead
                 // Away from the courses the survey data is better than the old blocks
                 return !Project(b.center, 46f, out _, out _, out _, out _);
             }
@@ -111,6 +112,9 @@ namespace Cyclaw.EditorTools
                 }
                 Filter(mf, drop);
             }
+            // The flat shop fronts and window trims belonged to those blocks
+            if (CyclawKitImport.Load() != null)
+                foreach (string n in new[] { "Kaido_ShopFronts_Glass", "Kaido_ShopFronts_Signs", "Corridor_Buildings_Architectural_Details" }) { var t = Find(n); if (t != null) t.gameObject.SetActive(false); }
             Physics.SyncTransforms();
 
             // Outlines of everything that stays, so the town is not built into it
@@ -126,6 +130,35 @@ namespace Cyclaw.EditorTools
                 }
             }
             Debug.Log($"[CyclawPolish] old blocks removed: {cut.Count}, kept: {Kept.Count}");
+            if (CyclawKitImport.Load() != null) Placeholders();
+        }
+
+        // While hedges, rails and trees look for room, the surveyed houses beside the courses stand there as plain boxes
+        private static void Placeholders()
+        {
+            var root = new GameObject("TmpHouses").transform; root.SetParent(_root, false);
+            int n = 0;
+            foreach (string line in File.ReadAllLines(TownFile))
+            {
+                if (line[0] != 'B') continue;
+                string[] w = line.Split(' ');
+                var p = new List<Vector2>(); for (int i = 4; i + 1 < w.Length; i += 2) p.Add(V(float.Parse(w[i], CultureInfo.InvariantCulture), float.Parse(w[i + 1], CultureInfo.InvariantCulture)));
+                Vector2 c = Mid(p);
+                if (!Project(new Vector3(c.x, 5f, c.y), 75f, out _, out _, out _, out _) || Kept.Any(r => r.Count > 2 && (In(c, r) || In(Mid(r), p)))) continue;
+                Vector2 u = Vector2.right; float best = float.MaxValue, a = 0, b = 0; Vector2 mid = c;
+                for (int i = 0; i < p.Count; i++)
+                {
+                    Vector2 d = p[(i + 1) % p.Count] - p[i]; if (d.sqrMagnitude < 1f) continue; d.Normalize(); Vector2 e = V(-d.y, d.x);
+                    float x0 = p.Min(q => Vector2.Dot(q, d)), x1 = p.Max(q => Vector2.Dot(q, d)), y0 = p.Min(q => Vector2.Dot(q, e)), y1 = p.Max(q => Vector2.Dot(q, e));
+                    if ((x1 - x0) * (y1 - y0) < best) { best = (x1 - x0) * (y1 - y0); u = d; a = x1 - x0; b = y1 - y0; mid = d * ((x0 + x1) * 0.5f) + e * ((y0 + y1) * 0.5f); }
+                }
+                var g = new GameObject("Building_Tmp"); g.transform.SetParent(root, false);
+                g.transform.SetPositionAndRotation(new Vector3(mid.x, TerrainY(mid.x, mid.y), mid.y), Quaternion.LookRotation(new Vector3(-u.y, 0, u.x)));
+                var box = g.AddComponent<BoxCollider>(); box.center = new Vector3(0, 3f, 0); box.size = new Vector3(a, 6.4f, b);
+                n++;
+            }
+            Physics.SyncTransforms();
+            Debug.Log($"[CyclawPolish] houses beside the courses: {n}");
         }
 
         private static Mesh Original(MeshFilter mf)
@@ -141,6 +174,8 @@ namespace Cyclaw.EditorTools
             Vector3[] v = src.vertices, n = src.normals; Vector2[] uv = src.uv;
             var map = new int[v.Length]; var ov = new List<Vector3>(); var on = new List<Vector3>(); var ou = new List<Vector2>();
             for (int i = 0; i < v.Length; i++) { map[i] = -1; if (drop.Contains(i)) continue; map[i] = ov.Count; ov.Add(v[i]); on.Add(n[i]); if (uv.Length > 0) ou.Add(uv[i]); }
+            mf.gameObject.SetActive(ov.Count > 0);
+            if (ov.Count == 0) return;
             var m = new Mesh { indexFormat = src.indexFormat, subMeshCount = src.subMeshCount };
             m.SetVertices(ov); m.SetNormals(on); if (ou.Count > 0) m.SetUVs(0, ou);
             for (int s = 0; s < src.subMeshCount; s++)
@@ -552,8 +587,42 @@ namespace Cyclaw.EditorTools
         }
 
         // ------------------------------------------------------------ town file
+        private static readonly List<Vector2> Stones = new List<Vector2>();
+        private static readonly List<(Vector2 c, float r)> Reserved = new List<(Vector2, float)>();
+
+        // A summer evening in the park: tower, drum, stalls in a ring, lanterns between them
+        private static void Festival(float x, float z, System.Action<string, Vector3, float> thing, StringBuilder sb, System.Func<float, string> N)
+        {
+            if (!_kit) return;
+            Vector3 c = new Vector3(x, TerrainY(x, z), z);
+            Vector3 At(float a, float r) { Vector3 p = c + Quaternion.Euler(0, a, 0) * Vector3.forward * r; p.y = TerrainY(p.x, p.z); return p; }
+            Reserved.Add((V(x, z), 19f)); sb.Append($"X {N(x)} {N(z)} 18\n");
+            thing("yagura", c, 30f); thing("taiko", At(120f, 3.4f), 120f);
+            string[] stalls = { "stall_takoyaki", "stall_yakisoba", "stall_kakigori", "stall_kingyo", "stall_shateki", "stall_takoyaki", "stall_kakigori" };
+            for (int i = 0; i < stalls.Length; i++) { float a = -110f + i * 37f; thing(stalls[i], At(a, 11.5f), a + 180f); if (i < stalls.Length - 1) { Vector3 l = At(a + 18.5f, 11.2f); l.y += 2.35f; thing("lantern_string", l, a + 18.5f); } }
+            thing("koori_nobori", At(-52f, 10f), 130f); thing("koori_nobori", At(95f, 10.2f), 280f);
+            for (int i = 0; i < 3; i++) { float a = 160f + i * 22f; Vector3 t = At(a, 8.5f); thing("long_table", t, a); foreach (float s in new[] { -0.55f, 0.55f }) { Vector3 q = t + Quaternion.Euler(0, a, 0) * new Vector3(s, 0, 0.6f); thing("crate_stool", q, a); } }
+            thing("vending_blue", At(205f, 13f), 25f); thing("vending_red", At(200f, 13f), 20f);
+            sb.Append($"O f {N(x)} {N(c.y)} {N(z)} 0 11\n");
+        }
+
+        // A small shrine under the trees: gate, stone lanterns along the path, the old house behind
+        private static void Shrine(float x, float z, System.Action<string, Vector3, float> thing, StringBuilder sb, System.Func<float, string> N)
+        {
+            if (!_kit) return;
+            float yaw = 118f; Quaternion q = Quaternion.Euler(0, yaw, 0);
+            Vector3 P(float rx, float fz) { Vector3 p = new Vector3(x, 0, z) + q * new Vector3(rx, 0, fz); p.y = TerrainY(p.x, p.z); return p; }
+            Reserved.Add((V(x, z), 15f)); sb.Append($"X {N(x)} {N(z)} 13\n");
+            thing("machiya", P(0, -8f), yaw); thing("torii", P(0, 8f), yaw);
+            foreach (float f in new[] { 5f, 1.5f, -2f }) { thing("stone_lantern", P(-2.6f, f), yaw); thing("stone_lantern", P(2.6f, f), yaw); }
+            thing("azalea", P(-4.4f, 8f), yaw); thing("azalea", P(4.4f, 8f), yaw);
+        }
+
         private static void TownBake()
         {
+            Reserved.Clear(); Stones.Clear();
+            var tmp = _root.Find("TmpHouses"); if (tmp != null) UnityEngine.Object.DestroyImmediate(tmp.gameObject);
+            Physics.SyncTransforms();
             var rng = new Random(1234);
             var blds = new List<(int kind, int floors, int seed, List<Vector2> p)>();
             var streets = new List<(float w, List<Vector2> p)>(); var patches = new List<(char k, List<Vector2> p)>(); var points = new List<(char k, Vector2 p)>();
@@ -632,7 +701,7 @@ namespace Cyclaw.EditorTools
                     Vector3 p = path.Sample(s, side * (w * 0.5f + 0.32f), out Vector3 f); var q = V(p.x, p.z);
                     GroundAt(p.x, p.z, out bool st);
                     if (st || !Clear(q, 0.3f) || Shopsite(q) || Project(p, 10.5f, out _, out _, out _, out _) || Near2(q)) { line.Add((Vector3.positiveInfinity, f)); continue; }
-                    p.y = TerrainY(p.x, p.z) - 0.05f; line.Add((p, f));
+                    p.y = TerrainY(p.x, p.z) - 0.05f; line.Add((p, f)); Stones.Add(q);
                 }
                 for (int i = 0; i < line.Count; i++)
                 {
@@ -655,7 +724,7 @@ namespace Cyclaw.EditorTools
                         if (st || s1 || s2 || !Clear(q, 0.55f) || !Clear(q + V(f.x, f.z) * 1.5f, 0.3f) || !Clear(q - V(f.x, f.z) * 1.5f, 0.3f) || Shopsite(q) || Project(p, 13f, out _, out _, out _, out _)) continue;
                         Vector3 back = path.Sample(s, sd * (w * 0.5f + 4.5f), out _);
                         if (Clear(V(back.x, back.z), 3.2f) || lots.Any(l => In(q, l) || In(V(back.x, back.z), l))) continue;
-                        sb.Append($"O {(style == 0 ? 'W' : 'H')} {N(p.x)} {N(TerrainY(p.x, p.z))} {N(p.z)} {N(Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg + 90f)} 0\n"); walls++;
+                        Stones.Add(q); sb.Append($"O {(style == 0 ? 'W' : 'H')} {N(p.x)} {N(TerrainY(p.x, p.z))} {N(p.z)} {N(Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg + 90f)} 0\n"); walls++;
                     }
                 }
             }
@@ -673,14 +742,70 @@ namespace Cyclaw.EditorTools
                 }
                 sb.Append('\n');
             }
-            foreach (var (k, p) in points) if ((k == 'T' || k == 'V') && Clear(p, 0.6f)) { GroundAt(p.x, p.y, out bool st); if (!st && !Project(new Vector3(p.x, 5f, p.y), 10f, out _, out _, out _, out _)) sb.Append($"O {k} {N(p.x)} {N(TerrainY(p.x, p.y))} {N(p.y)} {rng.Next(360)} {rng.Next(90)}\n"); }
+            foreach (var (k, p) in points) if ((k == 'T' || k == 'V') && Clear(p, 0.6f) && !Reserved.Any(t => (t.c - p).magnitude < t.r)) { GroundAt(p.x, p.y, out bool st); if (!st && !Project(new Vector3(p.x, 5f, p.y), 10f, out _, out _, out _, out _)) sb.Append($"O {k} {N(p.x)} {N(TerrainY(p.x, p.y))} {N(p.y)} {rng.Next(360)} {rng.Next(90)}\n"); }
+            int things = 0;
+            void Thing(string id, Vector3 p, float yaw) { sb.Append($"O k {N(p.x)} {N(p.y)} {N(p.z)} {N(Mathf.Repeat(yaw, 360f))} {TownKit.Index(id)}\n"); things++; }
+            foreach (var (id, p, yaw) in KitProps) if (Clear(V(p.x, p.z), 0.25f)) Thing(id, p, yaw);
+
+            // Back streets: machines, bicycles, flower pots, mirrors at the corners
+            var taken = new List<Vector2>();
+            if (_kit)
+                foreach (var (w, pl) in streets)
+                {
+                    if (w < 3.8f || w > 9f) continue;
+                    var path = new RoadPath(pl.Select(q => new Vector3(q.x, 0, q.y))); if (!path.Valid || path.Length < 20f) continue;
+                    bool Spot(float s, float sd, float outward, float r, out Vector3 p, out float yaw)
+                    {
+                        p = path.Sample(s, sd * (w * 0.5f + outward), out Vector3 f); yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg - 90f * sd;
+                        var q = V(p.x, p.z); bool st = false;
+                        foreach (var o in new[] { Vector3.zero, f * r, -f * r }) { GroundAt(p.x + o.x, p.z + o.z, out bool on); st |= on; }
+                        if (st || p.x < -545f || p.x > 840f || p.z < -950f || p.z > 1010f || !Clear(q, r * 0.75f) || Shopsite(q) || Near2(q) || Project(new Vector3(p.x, 5f, p.z), 13f, out _, out _, out _, out _) || taken.Any(t => (t - q).sqrMagnitude < (r + 1.1f) * (r + 1.1f)) || Stones.Any(t => (t - q).sqrMagnitude < (r + 1.5f) * (r + 1.5f))) return false;
+                        p.y = TerrainY(p.x, p.z, -50f); if (p.y < -40f || Physics.CheckSphere(p + Vector3.up * (r + 0.4f), r * 0.7f, CyclawLayers.WorldMask)) return false;
+                        taken.Add(q); return true;
+                    }
+                    for (float s = 9f; s < path.Length - 9f; s += 13f + (float)rng.NextDouble() * 12f)
+                    {
+                        float sd = rng.Next(2) == 0 ? 1f : -1f; int k = rng.Next(100);
+                        if (k < 8) { if (Spot(s, sd, 0.75f, 0.9f, out var p, out float y)) Thing(new[] { "vending_red", "vending_blue", "vending_green", "vending_white" }[rng.Next(4)], p, y); }
+                        else if (k < 12) { if (Spot(s, sd, 0.85f, 1.2f, out var p, out float y)) Thing("garbage_station", p, y); }
+                        else if (k < 30) { if (Spot(s, sd, 0.55f, 1.0f, out var p, out float y)) Thing(rng.Next(3) == 0 ? "bike_child" : rng.Next(2) == 0 ? "bike_black" : "bike_silver", p, y); }
+                        else if (k < 42) { if (Spot(s, sd, 0.5f, 0.6f, out var p, out float y)) Thing("pot_shelf", p, y); }
+                        else if (k < 60) { if (Spot(s, sd, 0.5f, 0.45f, out var p, out float y)) Thing("pot_foliage", p, y); }
+                        else if (k < 68) { if (Spot(s, sd, 0.5f, 1.1f, out var p, out float y)) Thing(rng.Next(2) == 0 ? "planter" : "azalea", p, y); }
+                        else if (k < 70) { if (Spot(s, sd, 0.9f, 0.9f, out var p, out float y)) Thing("phone", p, y); }
+                        else if (k < 73) { if (Spot(s, sd, 0.5f, 0.5f, out var p, out float y)) Thing("sign_dental", p, y + 90f); }
+                    }
+                    if (w > 6f) continue;
+                    if (rng.Next(3) == 0 && Spot(4.5f, 1f, 0.4f, 0.4f, out var m, out float my)) Thing("mirror_round", m, my + 45f);
+                }
+            // The freest spot near the given point of a park
+            Vector2 Glade(float x, float z, float reach, float r)
+            {
+                Vector2 best = V(x, z); float score = -1f;
+                for (float dx = -reach; dx <= reach; dx += 4f) for (float dz = -reach; dz <= reach; dz += 4f)
+                {
+                    Vector2 q = V(x + dx, z + dz); if (!patches.Any(p => p.k == 'G' && In(q, p.p))) continue;
+                    float free = 0f; foreach (float t in new[] { 5f, 7f, 9f, 11f, 13f, 15f, 18f }) { if (!Clear(q, t)) break; free = t; }
+                    for (int k = 0; k < 12; k++) { float a = k * 0.524f; GroundAt(q.x + Mathf.Cos(a) * r, q.y + Mathf.Sin(a) * r, out bool st); if (st) free -= 4f; }
+                    free -= new Vector2(dx, dz).magnitude * 0.03f;
+                    if (free > score) { score = free; best = q; }
+                }
+                return best;
+            }
+            Vector2 fest = Glade(147f, 422f, 24f, 14f), jinja = Glade(-258f, -358f, 36f, 11f);
+            if (jinja == V(-258f, -358f) || !Clear(jinja, 10f)) jinja = Glade(-361f, -256f, 36f, 11f);
+            if (!Clear(jinja, 10f)) jinja = Glade(305f, 140f, 60f, 11f);
+            Debug.Log($"[CyclawPolish] festival at {fest}, shrine at {jinja}");
+            Festival(fest.x, fest.y, Thing, sb, N);
+            Shrine(jinja.x, jinja.y, Thing, sb, N);
+
             // Gardens and bare plots: a tree or a hedge where nothing else stands
             int green = 0;
             for (float gx = -555f; gx < 850f; gx += 15f)
                 for (float gz = -955f; gz < 1015f; gz += 15f)
                 {
                     var q = V(gx + (float)rng.NextDouble() * 11f, gz + (float)rng.NextDouble() * 11f);
-                    if (rng.NextDouble() < 0.3 || !Clear(q, 2.6f) || Shopsite(q) || Near2(q) || patches.Any(a => (a.k != 'G') && In(q, a.p)) || Project(new Vector3(q.x, 5f, q.y), 13f, out _, out _, out _, out _)) continue;
+                    if (rng.NextDouble() < 0.3 || Stones.Any(t => (t - q).sqrMagnitude < 16f) || taken.Any(t => (t - q).sqrMagnitude < 5f) || Reserved.Any(t => (t.c - q).magnitude < t.r) || !Clear(q, 2.6f) || Shopsite(q) || Near2(q) || patches.Any(a => (a.k != 'G') && In(q, a.p)) || Project(new Vector3(q.x, 5f, q.y), 13f, out _, out _, out _, out _)) continue;
                     bool onStreet = false;
                     for (int k = 0; k < 9 && !onStreet; k++) { float an = k * 0.785f, ra = k == 8 ? 0f : 2.9f; GroundAt(q.x + Mathf.Cos(an) * ra, q.y + Mathf.Sin(an) * ra, out onStreet); }
                     float ty = TerrainY(q.x, q.y, -50f);
@@ -688,6 +813,23 @@ namespace Cyclaw.EditorTools
                     if (rng.NextDouble() < 0.72) sb.Append($"O T {N(q.x)} {N(ty)} {N(q.y)} {rng.Next(360)} {rng.Next(60)}\n"); else sb.Append($"O H {N(q.x)} {N(ty)} {N(q.y)} {rng.Next(360)} 0\n");
                     green++;
                 }
+            // The campus car park: real models instead of the blocks of the simple map
+            var lot = Find("Campus_Cars");
+            if (lot != null)
+            {
+                int k = 3;
+                foreach (var mf in lot.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf.name.Contains("Windows")) continue;
+                    var v = mf.sharedMesh.vertices.Select(q => mf.transform.TransformPoint(q)).ToArray(); var t = mf.sharedMesh.triangles;
+                    Vector3 mid = v.Aggregate(Vector3.zero, (a, b) => a + b) / v.Length, dir = Vector3.forward; float best = 0f;
+                    for (int i = 0; i < t.Length; i++) { Vector3 e = v[t[i / 3 * 3 + (i + 1) % 3]] - v[t[i]]; if (Mathf.Abs(e.y) > 0.2f) continue; e.y = 0f; foreach (var o in new[] { e }) if (o.magnitude > best && o.magnitude < 4.7f) { best = o.magnitude; dir = o; } }
+                    float floor = GroundAt(mid.x, mid.z, out _);
+                    foreach (var h in Physics.RaycastAll(mid + Vector3.up * 2f, Vector3.down, 6f, CyclawLayers.WorldMask)) if (!h.collider.name.Contains("Campus_Car") && h.point.y < mid.y) floor = Mathf.Max(floor, h.point.y);
+                    sb.Append($"O C {N(mid.x)} {N(floor)} {N(mid.z)} {N(Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg + (k % 3 == 0 ? 180f : 0f))} {k}\n"); k += 11;
+                }
+                lot.gameObject.SetActive(false);
+            }
             // Customers' cars at the two shops
             foreach (var (x, z, yaw, seed) in new[] { (540.2f, 529.6f, 88f, 2), (540.2f, 535.1f, -92f, 5), (540.2f, 540.6f, 88f, 7), (541.0f, 553.7f, 194f, 4), (567.0f, 532.6f, 78f, 9), (567.8f, 538.0f, 258f, 0) })
                 sb.Append($"O C {N(x)} {N(LotY(x))} {N(z)} {N(yaw)} {seed}\n");
@@ -701,6 +843,7 @@ namespace Cyclaw.EditorTools
             var town = new GameObject("KoganeiTown").AddComponent<KoganeiTown>();
             town.transform.SetParent(_root, false);
             town.data = AssetDatabase.LoadAssetAtPath<TextAsset>(path2);
+            town.kit = CyclawKitImport.Load();
             Texture2D A(string n) { string q = $"Assets/Art/Map/Textures/{n}.png"; var imp = (TextureImporter)AssetImporter.GetAtPath(q); if (imp.anisoLevel != 8 || imp.wrapMode != TextureWrapMode.Clamp) { imp.anisoLevel = 8; imp.wrapMode = TextureWrapMode.Clamp; imp.maxTextureSize = 2048; imp.SaveAndReimport(); } return AssetDatabase.LoadAssetAtPath<Texture2D>(q); }
             town.townMat = SaveMat("TownAtlas", CyclawPalette.GetUrpLitShader(), m =>
             {
@@ -708,7 +851,7 @@ namespace Cyclaw.EditorTools
                 m.EnableKeyword("_EMISSION"); m.SetTexture("_EmissionMap", A("town_atlas_lit")); m.SetColor("_EmissionColor", Color.black); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             });
             town.leafMat = _leafMat[0]; town.leafMat2 = _leafMat[1]; town.barkMat = _bark; town.leafMesh = _leaf[0]; town.trunkMesh = _trunk;
-            Debug.Log($"[CyclawPolish] town: {placed} buildings, {skipped} already there or on a road, {poles} poles, {walls} walls, {green} trees and hedges on bare plots, {sb.Length / 1024} KB");
+            Debug.Log($"[CyclawPolish] town: {placed} buildings, {skipped} already there or on a road, {poles} poles, {walls} walls, {things} pack models, {green} trees and hedges on bare plots, {sb.Length / 1024} KB");
         }
     }
 }

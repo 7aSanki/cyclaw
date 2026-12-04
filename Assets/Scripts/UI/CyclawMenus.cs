@@ -13,6 +13,8 @@ namespace Cyclaw
     public static class CyclawSettings
     {
         public static bool CameraShake { get => PlayerPrefs.GetInt("Cyclaw_Opt_Shake", 1) == 1; set => PlayerPrefs.SetInt("Cyclaw_Opt_Shake", value ? 1 : 0); }
+        /// <summary>0..1, how fast the mouse turns the camera.</summary>
+        public static float MouseSpeed { get => PlayerPrefs.GetFloat("Cyclaw_Opt_Mouse", 0.4f); set => PlayerPrefs.SetFloat("Cyclaw_Opt_Mouse", Mathf.Clamp01(value)); }
         public static int Quality { get => PlayerPrefs.GetInt("Cyclaw_Opt_Quality", 2); set { PlayerPrefs.SetInt("Cyclaw_Opt_Quality", value); Apply(); } }
         public static bool Fullscreen
         {
@@ -264,7 +266,7 @@ namespace Cyclaw
         {
             _settingsPanel = MakeFullContainer("SettingsPanel", root);
             _settingsPanel.AddComponent<Image>().color = CyclawPalette.Hex("#050D1C", 0.72f);
-            var card = MakeRoundedCard("Card", _settingsPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(960, 800), CardWhite, CyclawUISprites.RoundedCard, true);
+            var card = MakeRoundedCard("Card", _settingsPanel.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(960, 900), CardWhite, CyclawUISprites.RoundedCard, true);
             var head = MakeRoundedCard("Head", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(924, 84), CyclawPalette.Hex("#51627D"), CyclawUISprites.RoundedSmall, false);
             Picture("Ic", head.transform, Art("ic_gear"), new Vector2(0, 0.5f), new Vector2(26, 0), new Vector2(46, 46), Color.white);
             MakeText("T", head.transform, "設定", 34, TextAnchor.MiddleLeft, CardWhite, new Vector2(90, -10), new Vector2(400, 62), true);
@@ -274,6 +276,7 @@ namespace Cyclaw
             ChoiceRow(card.transform, "画面", 2, new[] { "フルスクリーン", "ウィンドウ" }, () => CyclawSettings.Fullscreen ? 0 : 1, i => CyclawSettings.Fullscreen = i == 0);
             ChoiceRow(card.transform, "画質", 3, new[] { "軽い", "ふつう", "きれい" }, () => CyclawSettings.Quality, i => CyclawSettings.Quality = i);
             ChoiceRow(card.transform, "画面のゆれ", 4, new[] { "あり", "なし" }, () => CyclawSettings.CameraShake ? 0 : 1, i => CyclawSettings.CameraShake = i == 0);
+            SliderRow(card.transform, "マウス感度", 5, () => CyclawSettings.MouseSpeed, v => CyclawSettings.MouseSpeed = v);
 
             MakeTactileButton("Reset", card.transform, "セーブデータを消す", new Vector2(0, 0), new Vector2(0, 0), new Vector2(40, 36), new Vector2(330, 70), CardSoft, CyclawPalette.Hex("#C3D0E3"), RedPop, 22, () =>
                 Confirm("SP・強化・記録がすべて消えます。\n本当に消しますか？", "消す", () =>

@@ -847,8 +847,13 @@ namespace Cyclaw.EditorTools
 
         private static bool IsYard(Vector3 p) => TopSurface(p).StartsWith("Terrain");
 
+        /// <summary>Pack models are placed by the town at run time, never saved into the scene.</summary>
+        private static readonly List<(string id, Vector3 p, float yaw)> KitProps = new List<(string, Vector3, float)>();
+        private static bool _kit;
+
         private static void Roadside()
         {
+            KitProps.Clear(); _kit = CyclawKitImport.Load() != null;
             var parent = new GameObject("Roadside").transform;
             parent.SetParent(_root, false);
             var cols = new GameObject("RoadsideColliders").transform;
@@ -904,6 +909,9 @@ namespace Cyclaw.EditorTools
 
                         // Never wall in a shop front: pots only
                         bool shop = new[] { -1.6f, 0f, 1.6f }.Any(x => Physics.Raycast(p + q * new Vector3(x, 1.4f, 0), q * Vector3.back, out var sh, 8f, CyclawLayers.WorldMask) && sh.collider.name.StartsWith("Kaido_ShopFronts"));
+                        // Most houses on the main roads open straight to the pavement
+                        bool house = _kit && Physics.Raycast(p + Vector3.up * 1.4f, q * Vector3.back, out var hh, 5.5f, CyclawLayers.WorldMask) && hh.collider.name == "Building_Tmp";
+                        if (house && new Random(Mathf.RoundToInt(s / 24f) * 7 + side + r * 100).NextDouble() < 0.72) shop = true;
                         int look = shop ? 4 : style;
                         switch (look)
                         {
@@ -922,6 +930,21 @@ namespace Cyclaw.EditorTools
                                 batch.Add(hedge, hedgeMesh, M(new Vector3(0, 0, -0.7f), null, 0.85f));
                                 break;
                             default:
+                                if (_kit)
+                                {
+                                    float yaw = q.eulerAngles.y; void Put(string id, float x, float z, float turn = 0f) => KitProps.Add((id, OnGround(p + q * new Vector3(x, 0, z)), yaw + turn));
+                                    switch (rng.Next(house ? 9 : 16))
+                                    {
+                                        case 0: Put("planter", 0f, -0.1f); break;
+                                        case 1: Put("pot_shelf", -0.8f, -0.2f); Put("pot_foliage", 0.1f, -0.1f); Put("pot_foliage", 0.8f, -0.15f); break;
+                                        case 2: case 3: for (int i = 0; i < 2 + rng.Next(2); i++) Put(rng.Next(3) == 0 ? "bike_child" : rng.Next(2) == 0 ? "bike_black" : "bike_silver", -0.9f + i * 0.75f, -0.35f, 90f); break;
+                                        case 4: Put("azalea", 0f, -0.1f); break;
+                                        case 5: Put("menu_ramen", 0.6f, 0f); Put("pot_foliage", -0.6f, -0.1f); break;
+                                        case 6: Put("beer_crates", -0.5f, -0.2f); Put("recycle_bin", 0.5f, -0.2f); break;
+                                        case 7: foreach (float x in new[] { -1f, -0.3f, 0.5f, 1.1f }) Put("pot_foliage", x, -0.1f); break;
+                                    }
+                                    break;
+                                }
                                 for (int i = 0; i < 3; i++) if (rng.NextDouble() < 0.7)
                                 {
                                     float x = -1f + i;
@@ -942,6 +965,13 @@ namespace Cyclaw.EditorTools
                         {
                             bool red = rng.NextDouble() < 0.5;
                             int count = rng.NextDouble() < 0.4 ? 2 : 1;
+                            if (_kit)
+                            {
+                                string[] v = { "vending_red", "vending_blue", "vending_green", "vending_white" }; int first = rng.Next(4);
+                                for (int i = 0; i < count; i++) KitProps.Add((v[(first + i) % 4], OnGround(p + q * new Vector3(i * 1.06f - 0.5f, 0, 0.5f)), q.eulerAngles.y));
+                                KitProps.Add(("recycle_bin", OnGround(p + q * new Vector3(count == 2 ? 1.35f : 0.35f, 0, 0.45f)), q.eulerAngles.y));
+                                continue;
+                            }
                             for (int i = 0; i < count; i++)
                             {
                                 Vector3 o = new Vector3(i * 1.06f - 0.5f, 0.93f, 0.47f);

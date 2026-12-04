@@ -298,7 +298,7 @@ namespace Cyclaw
             _hudLaneText = MakeCenteredText("LaneTxt", laneChip.transform, "左側 OK", 19, InkTitle, true);
 
             // --- BOTTOM-LEFT: Compact Live-Highlighting Physical Keycap Strip ---
-            var keyRow = MakeRect("KeyCapStrip", _hudPanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(36, 30), new Vector2(820, 48));
+            var keyRow = MakeRect("KeyCapStrip", _hudPanel.transform, new Vector2(0, 0), new Vector2(0, 0), new Vector2(36, 30), new Vector2(960, 48));
             keyRow.GetComponent<RectTransform>().pivot = new Vector2(0, 0);
             var kHlg = keyRow.AddComponent<HorizontalLayoutGroup>();
             kHlg.spacing = 10; kHlg.childControlWidth = false; kHlg.childControlHeight = true;
@@ -309,6 +309,7 @@ namespace Cyclaw
             _keyCapShift = MakeHudKeyCap(keyRow.transform, "Shift", "降車", 112);
             _keyCapQ = MakeHudKeyCap(keyRow.transform, "Q", "手信号", 112);
             _keyCapL = MakeHudKeyCap(keyRow.transform, "L", "ライト", 104);
+            MakeHudKeyCap(keyRow.transform, "マウス", "視点", 132);
 
             // --- CENTER-RIGHT: Bouncy Japanese Blue/Red Ticket Pop-In! ---
             _violationPopup = MakeRoundedCard("TicketPopup", _hudPanel.transform, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-36, 36), new Vector2(460, 210), CardWhite, CyclawUISprites.RoundedCard, true);
@@ -468,13 +469,14 @@ namespace Cyclaw
             _helpModal = MakeFullContainer("HelpModal", root);
             _helpModal.AddComponent<Image>().color = CyclawPalette.Hex("#0D182B", 0.76f);
 
-            var card = MakeRoundedCard("HelpCard", _helpModal.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(880, 680), CardWhite, CyclawUISprites.RoundedCard, true);
+            var card = MakeRoundedCard("HelpCard", _helpModal.transform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(880, 744), CardWhite, CyclawUISprites.RoundedCard, true);
             var hdr = MakeRoundedCard("HelpHdr", card.transform, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(844, 64), RoadBlue, CyclawUISprites.RoundedSmall, false);
             MakeCenteredText("HTit", hdr.transform, "操作 ＆ 交通ルールガイド", 28, CardWhite, true);
 
             string[,] rows =
             {
                 { "W / S / A / D", "こぐ・ブレーキ（停止中は後退）・曲がる。車道の左端を走ろう！" },
+                { "マウス / C", "カメラを自由にまわす / うしろに戻す。見たい方向を自分で確かめよう！" },
                 { "E", "右・左・右の確認 — 『止まれ』で完全停止してから押すとボーナス！" },
                 { "Ctrl", "徐行（時速8km）— 歩道ではかならず！" },
                 { "Space", "ベル — 飛び出し猫に有効（※連打しすぎると違反！）" },

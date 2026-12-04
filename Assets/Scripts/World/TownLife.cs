@@ -54,10 +54,11 @@ namespace Cyclaw
         }
 
         /// <summary>A short street has room for one car only; two would block each other at its end.</summary>
-        public bool Taken(KoganeiTown.Street st, TownCar me)
+        public bool Taken(KoganeiTown.Street st, TownCar me, float at)
         {
-            if (st.to - st.from > 130f) return false;
-            foreach (var c in _cars) if (c != me && c.Street == st) return true;
+            bool small = st.to - st.from < 130f;
+            // Also a place somebody is still driving to is taken
+            foreach (var c in _cars) if (c != me && c.Street == st && (small || Mathf.Abs(c.Along - at) < 12f)) return true;
             return false;
         }
 
@@ -80,6 +81,7 @@ namespace Cyclaw
             Vector3 p = _gm.player.transform.position;
             MonoBehaviour who = _next < _people.Count ? _people[_next] : _next < _people.Count + _cars.Count ? _cars[_next - _people.Count] : (MonoBehaviour)_cats[_next - _people.Count - _cars.Count];
             float far = (who.transform.position - p).magnitude;
+            if (who is TownCar lost && lost.Lost) { lost.Relocate(45f); return; }
             if (far < (who is TownCar ? 125f : 95f) || !Hidden(who.transform.position)) return;
             if (who is Resident r) r.Relocate(30f); else if (who is TownCar c) c.Relocate(45f); else ((TownCat)who).Relocate(25f);
         }
@@ -283,7 +285,7 @@ namespace Cyclaw
         }
     }
 
-    /// <summary>A small car that lives on the back streets: slow, polite, waits at the main roads.</summary>
+    /// <summary>A small car that lives on the back streets: slow and polite. At a main road it waits for a gap, turns left and drives off with the traffic.</summary>
     public class TownCar : MonoBehaviour, IRoadActor
     {
         private TownLife _life;
@@ -293,54 +295,46 @@ namespace Cyclaw
         private static readonly RaycastHit[] Hits = new RaycastHit[6];
         private static readonly Collider[] Near = new Collider[6];
         private BoxCollider _box;
+        private float _wr = 0.28f;
         public KoganeiTown.Street Street => _st;
+        public float Along => _s;
+        private TrafficRoad _road; // set while it drives on a main road
+        private float _joined, _way, _shift; // road distance = _shift + _way * _s
+        private string _why = "";
+        /// <summary>For the traffic audit.</summary>
+        public string State => $"s{_s:0.0}/{(_st != null ? _st.path.Length : 0):0} w{(_st != null ? _st.width : 0):0.0} st{(_st != null ? _st.GetHashCode() % 1000 : 0)} dir{_dir} v{_v:0.0} wait{_wait:0.0} {(_road != null ? "main" : _why)}";
         public Vector3 Velocity => transform.forward * _v;
 
         public void Build(TownLife life, int look)
         {
             _life = life;
-            string[] paint = { "#F4F2EC", "#8AD0C6", "#F3A0B5", "#B7C0CA", "#F2C14E", "#4FA3D9" };
-            Material body = CyclawPalette.GetLitMaterial("CarPaint_" + paint[look % 6].Substring(1), CyclawPalette.Hex(paint[look % 6]), 0.72f, 0.05f);
-            Material dark = CyclawPalette.GetLitMaterial("CarDark", CyclawPalette.Hex("#23272F"), 0.35f), glass = CyclawPalette.GetLitMaterial("CarGlass2", CyclawPalette.Hex("#34506B"), 0.92f, 0.1f);
-            Material lamp = CyclawPalette.GetLitMaterial("CarHeadlamp", CyclawPalette.Hex("#FFF8E0"), 0.8f, 0f, CyclawPalette.HeadlightWarm * 0.7f), tail = CyclawPalette.GetLitMaterial("TailOff", CyclawPalette.Hex("#C8202E"), 0.6f, 0f, CyclawPalette.Hex("#FF2030") * 0.35f);
-            CyclawMesh.Box("Lower", transform, new Vector3(0, 0.66f, 0), new Vector3(1.48f, 0.82f, 3.3f), 0.2f, body, 0.96f, 0.97f);
-            CyclawMesh.Box("Glass", transform, new Vector3(0, 1.33f, -0.15f), new Vector3(1.40f, 0.78f, 2.4f), 0.16f, glass, 0.88f, 0.82f);
-            CyclawMesh.Box("Roof", transform, new Vector3(0, 1.68f, -0.15f), new Vector3(1.26f, 0.12f, 2.0f), 0.05f, body);
-            CyclawMesh.Box("Bumper", transform, new Vector3(0, 0.42f, 0), new Vector3(1.42f, 0.2f, 3.4f), 0.06f, dark);
-            foreach (float x in new[] { -1f, 1f })
-            {
-                ChunkyCharacter.Part("HeadLamp", PrimitiveType.Sphere, transform, new Vector3(x * 0.54f, 0.78f, 1.6f), new Vector3(0.28f, 0.24f, 0.14f), lamp);
-                CyclawMesh.Box("Tail", transform, new Vector3(x * 0.62f, 0.85f, -1.64f), new Vector3(0.16f, 0.3f, 0.08f), 0.03f, tail);
-                foreach (float z in new[] { -1.05f, 1.05f })
-                {
-                    var w = new GameObject("Wheel").transform;
-                    w.SetParent(transform, false); w.localPosition = new Vector3(x * 0.68f, 0.28f, z);
-                    ChunkyCharacter.Part("Tyre", PrimitiveType.Cylinder, w, Vector3.zero, new Vector3(0.56f, 0.09f, 0.56f), dark, Quaternion.Euler(0, 0, 90));
-                    CyclawMesh.Box("Spoke", w, Vector3.zero, new Vector3(0.2f, 0.34f, 0.07f), 0.02f, CyclawPalette.GetLitMaterial("CarHub", CyclawPalette.Hex("#D5DBE2"), 0.75f, 0.5f));
-                    _wheels.Add(w);
-                }
-            }
+            string id = look % 3 == 2 ? "03_JP_Kei_Truck" : "02_JP_Kei_TallWagon";
+            var rig = VehicleRig.Spawn(id, transform, look % 3 == 2 ? "#F1F2EF" : VehicleRig.Paints[(look * 4 + 1) % VehicleRig.Paints.Length], life.Gm.CurrentStage.isNightMode);
+            _wheels.AddRange(rig.wheels); _wr = rig.wheelRadius;
             var c = gameObject.AddComponent<BoxCollider>();
-            c.center = new Vector3(0, 0.9f, 0); c.size = new Vector3(1.48f, 1.4f, 3.3f);
+            c.center = new Vector3(0, 0.95f, 0); c.size = new Vector3(1.48f, 1.5f, 3.4f);
             gameObject.AddComponent<Rigidbody>().isKinematic = true;
         }
 
         public void Relocate(float min)
         {
+            Physics.SyncTransforms(); // see cars where they are now, not where they were at the last physics step
             for (int i = 0; i < 10; i++)
             {
-                if (!KoganeiTown.Instance.RandomStreetSpot(_life.Gm.player.transform.position, min, 115f, 8.5f, out var st, out float s) || st.main || st.width < 4.4f || st.to - st.from < 40f || s < st.from + 4f || s > st.to - 4f || _life.Taken(st, this)) continue;
+                if (!KoganeiTown.Instance.RandomStreetSpot(_life.Gm.player.transform.position, min, 115f, 8.5f, out var st, out float s) || st.main || st.closed || st.width < 4.4f || st.to - st.from < 40f || s < st.from + 4f || s > st.to - 4f || _life.Taken(st, this, s)) continue;
                 float dir = Random.value < 0.5f ? -1f : 1f;
                 Vector3 p = Pos(st, s, dir, out Vector3 f);
                 Quaternion q = Quaternion.LookRotation(f * dir);
                 if (Physics.CheckBox(p + Vector3.up * 1.1f, new Vector3(0.85f, 0.6f, 1.9f), q, CyclawLayers.WorldMask | CyclawLayers.ActorMask) || !_life.Hidden(p)) continue;
-                _st = st; _s = s; _dir = dir; _v = 2f; _wait = 0f;
+                _st = st; _s = s; _dir = dir; _v = 2f; _wait = 0f; _road = null;
                 transform.SetPositionAndRotation(p, q);
                 gameObject.SetActive(true);
+                Physics.SyncTransforms();
                 return;
             }
             if (_st == null) gameObject.SetActive(false);
         }
+        public bool Lost => _st == null;
 
         private Vector3 Pos(KoganeiTown.Street st, float s, float dir, out Vector3 f)
         {
@@ -359,11 +353,12 @@ namespace Cyclaw
             Vector3 lp = transform.InverseTransformPoint(gm.player.transform.position);
             if (lp.z > 0f && lp.z < 12f && Mathf.Abs(lp.x) < 1.25f) gap = Mathf.Min(gap, lp.z - 3.1f);
             else if (lp.z > -1f && lp.z < 7f && Mathf.Abs(lp.x) < 2.2f) gap = Mathf.Min(gap, 1.6f); // crawls past a rider
-            _v = Mathf.MoveTowards(_v, Mathf.Min(4.6f, Mathf.Sqrt(Mathf.Max(0f, 5f * gap))), dt * 5f);
+            if (_road != null) { MainRoad(ref gap); if (_road == null) return; }
+            _v = Mathf.MoveTowards(_v, Mathf.Min(_road != null && _s > _joined ? 8.2f : 4.4f, Mathf.Sqrt(Mathf.Max(0f, 5f * gap))), dt * 5f);
             _wait = _v < 0.1f ? _wait + dt : 0f;
             _honk -= dt;
             if (_wait > 2.5f && lp.z > 0f && lp.z < 6f && Mathf.Abs(lp.x) < 1.2f && _honk <= 0f) { _honk = 7f; CyclawAudio.Instance?.PlayHorn(transform.position); }
-            if (_wait > 1.5f && left < 6f) Turn();
+            if (_road == null && _wait > 0.8f && left < 6f) Turn();
             else if (_wait > 9f && _life.Hidden(transform.position)) { Relocate(45f); return; }
 
             _s += _dir * _v * dt;
@@ -396,17 +391,79 @@ namespace Cyclaw
                 if (Mathf.Abs(mid - q.y) < 0.6f) { q.y = mid; transform.position = q; }
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(nose * 2.3f + Vector3.up * Mathf.Clamp(y0 - y1, -0.7f, 0.7f)), 1f - Mathf.Exp(-12f * dt));
             }
-            foreach (var w in _wheels) w.Rotate(_v / 0.28f * Mathf.Rad2Deg * dt, 0, 0, Space.Self);
+            foreach (var w in _wheels) w.Rotate(_v / _wr * Mathf.Rad2Deg * dt, 0, 0, Space.Self);
+        }
+
+        // Signals, crossings and stop lines count here too; once out of sight the car starts again somewhere else
+        private void MainRoad(ref float gap)
+        {
+            foreach (var st in _road.stops)
+            {
+                float line = _way > 0f ? st.fwd : st.back; if (float.IsNaN(line)) continue;
+                float d = (line - _shift - _way * _s) * _way - 1.7f; if (d < -0.8f || d > 45f) continue;
+                bool stop = st.lights != null ? st.lights.Of(st.cross) == SignalColor.Red || st.lights.Of(st.cross) == SignalColor.Yellow && d > _v * _v / 7f
+                    : st.signal != null ? st.signal.Color == SignalColor.Red || st.signal.Color == SignalColor.Yellow && d > _v * _v / 7f
+                    : st.crossing != null ? st.crossing.Occupied : st.works != null && st.works.Holds(_way > 0f == st.dir > 0);
+                if (stop) gap = Mathf.Min(gap, d + 0.2f);
+            }
+            bool ends = _s > _st.to - 12f;
+            if (ends || _s > _joined + 35f && _life.Hidden(transform.position)) Relocate(45f);
+            if (ends && _road != null) { _road = null; gameObject.SetActive(false); _st = null; }
+        }
+
+        private bool Join(Vector3 end)
+        {
+            var dirn = _life.Gm.Traffic; if (dirn == null) return false;
+            foreach (var r in dirn.Roads)
+            {
+                float s = r.path.Project(end, out float off); if (off > r.halfHint + 7f) continue;
+                Vector3 c = r.path.Sample(s, 0f, out Vector3 f), side = end - c; side.y = 0f;
+                float sd = Mathf.Sign(Vector3.Dot(side, Vector3.Cross(Vector3.up, f))), way = -sd, lane = r.lanes[0], to = s + way * 9f; // left turn into the near lane
+                if (to < 20f || to > r.path.Length - 20f) continue;
+                foreach (var o in dirn.Cars) { if (!o.OnRoad || o.Road != r || o.Way != (int)way || Mathf.Abs(o.Lateral - sd * lane) > 2.4f) continue; float d = (o.PathS - s) * way; float ov = o.Velocity.magnitude; if (d > (ov < 0.6f ? -3f : -8f - ov * 2.2f) && d < 12.5f) { _why = $"car at {d:0} v{ov:0}"; return true; } }
+                // Straight out of the street, then a left turn in a curve, then along the lane
+                Vector3 here = transform.position, ahead = transform.forward; ahead.y = 0f; ahead.Normalize();
+                Vector3 L(float at) { Vector3 w = r.path.Sample(at, sd * lane, out _); _life.Gm.mapAnchor.RoadY(w + Vector3.up * 2.6f, 9f, out w.y); return w; }
+                Vector3 lp = L(s), ln = f * way, between = lp - here; float den = ahead.x * ln.z - ahead.z * ln.x;
+                if (Mathf.Abs(den) < 0.35f) continue;
+                float run = (between.x * ln.z - between.z * ln.x) / den; if (run < 2f || run > 24f) continue;
+                Vector3 corner = here + ahead * run; float at0 = r.path.Project(corner, out _) + way * 7f;
+                if (at0 < 30f || at0 > r.path.Length - 30f) continue;
+                Vector3 e0 = here + ahead * Mathf.Max(0.5f, run - 6.5f), e1 = L(at0);
+                var pts = new List<Vector3> { here, e0 };
+                for (int i = 1; i <= 6; i++) { float t = i / 6f; pts.Add(Vector3.Lerp(Vector3.Lerp(e0, corner, t), Vector3.Lerp(corner, e1, t), t)); }
+                float curve = 0f; for (int i = 1; i < pts.Count; i++) curve += Vector3.Distance(new Vector3(pts[i].x, 0, pts[i].z), new Vector3(pts[i - 1].x, 0, pts[i - 1].z));
+                for (float q = at0 + way * 5f; q > 10f && q < r.path.Length - 10f && Mathf.Abs(q - at0) < 420f; q += way * 5f) pts.Add(L(q));
+                var drive = new RoadPath(pts);
+                for (float d = 1f; d < curve + 2f; d += 1.2f)
+                {
+                    Vector3 w = drive.Sample(d, 0f, out Vector3 g); _life.Gm.mapAnchor.RoadY(w + Vector3.up * 2.6f, 9f, out w.y);
+                    foreach (var hit in Physics.OverlapBox(w + Vector3.up * 1.25f, new Vector3(0.74f, 0.4f, 1.6f), Quaternion.LookRotation(g), CyclawLayers.CarMask | CyclawLayers.WorldMask)) // for people it stops on the way, as always
+                    {
+                        if (hit.gameObject == gameObject) continue;
+                        _why = $"{hit.name} on the curve";
+                        if ((1 << hit.gameObject.layer & CyclawLayers.ActorMask) != 0) return true;
+                        _st.closed = true; return false;
+                    }
+                }
+                if ((_life.Gm.player.transform.position - e1).sqrMagnitude < 81f) { _why = "the rider"; return true; } // a rider comes first
+                _road = r; _way = way; _shift = at0 - way * curve; _joined = curve;
+                _st = new KoganeiTown.Street { width = 0.01f, from = 0f, to = drive.Length, path = drive, main = true };
+                _s = 0f; _dir = 1f; _wait = 0f;
+                return true;
+            }
+            return false;
         }
 
         private void Turn()
         {
+            Physics.SyncTransforms();
             Vector3 end = _st.path.Sample(_dir > 0f ? _st.to : _st.from, 0f, out _);
             foreach (var o in KoganeiTown.Instance.Streets)
             {
-                if (o == _st || o.main || o.width > 8.5f || o.width < 4.4f || o.to - o.from < 30f || (o.pts[0] - end).sqrMagnitude > 90000f) continue;
+                if (o == _st || o.main || o.closed || o.width > 8.5f || o.width < 4.4f || o.to - o.from < 30f || (o.pts[0] - end).sqrMagnitude > 90000f) continue;
                 float s = o.path.Project(end, out float off);
-                if (off > 4f || Random.value < 0.3f || _life.Taken(o, this)) continue;
+                if (off > 4f || Random.value < 0.3f || _life.Taken(o, this, s)) continue;
                 float dir = s < o.from + 15f ? 1f : s > o.to - 15f ? -1f : Random.value < 0.5f ? 1f : -1f;
                 // The new lane has to be free
                 Vector3 p = Pos(o, s + dir * 5f, dir, out Vector3 f);
@@ -422,7 +479,8 @@ namespace Cyclaw
                 return;
             }
             if (_life.Hidden(transform.position)) { Relocate(45f); return; }
-            if (_wait < 5f) return;
+            if (Join(end) || _wait < 5f) return; // joined, or waiting for a gap
+            if (_life.Taken(_st, this, _s - _dir * 8f)) return;
             // Nowhere to go and somebody is watching: turn round in the street
             Vector3 u = Pos(_st, _s - _dir * 4f, -_dir, out _);
             foreach (var hit in Physics.OverlapBox(u + Vector3.up * 1.2f, new Vector3(1.0f, 0.5f, 2.2f), transform.rotation, CyclawLayers.ActorMask | CyclawLayers.WorldMask)) if (hit.gameObject != gameObject) return;

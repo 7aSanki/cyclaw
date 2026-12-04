@@ -13,12 +13,14 @@ namespace Cyclaw.EditorTools
         private static readonly Dictionary<MonoBehaviour, (Vector3 p, float t)> Still = new Dictionary<MonoBehaviour, (Vector3, float)>();
         private static readonly RaycastHit[] Hits = new RaycastHit[24];
         private static int _frames, _most;
+        private static readonly Dictionary<MonoBehaviour, Queue<string>> Past = new Dictionary<MonoBehaviour, Queue<string>>();
+        public static readonly List<string> Trace = new List<string>();
         private static float _t0;
 
         [MenuItem("Cyclaw/Play-test Robot/Audit traffic")]
         public static void Go()
         {
-            Found.Clear(); Still.Clear(); _frames = _most = 0; _t0 = Time.time;
+            Found.Clear(); Still.Clear(); Past.Clear(); Trace.Clear(); _frames = _most = 0; _t0 = Time.time;
             EditorApplication.update -= Tick;
             EditorApplication.update += Tick;
         }
@@ -65,6 +67,11 @@ namespace Cyclaw.EditorTools
             for (int i = 0; i < cars.Count; i++)
             {
                 var a = cars[i]; var ca = a.GetComponent<BoxCollider>(); Transform t = a.transform;
+                if (a is TownCar tw)
+                {
+                    if (!Past.TryGetValue(a, out var h)) Past[a] = h = new Queue<string>();
+                    h.Enqueue($"{t.position.x:0.0},{t.position.z:0.0} yaw{t.eulerAngles.y:0} {tw.State}"); if (h.Count > 6) h.Dequeue();
+                }
                 foreach (float z in new[] { -0.36f, 0.36f })
                 {
                     Vector3 w = t.TransformPoint(new Vector3(0, 0, ca.size.z * z));
@@ -75,7 +82,11 @@ namespace Cyclaw.EditorTools
                     var b = cars[j];
                     if ((b.transform.position - t.position).sqrMagnitude > 64f) continue;
                     var cb = b.GetComponent<BoxCollider>();
-                    if (Physics.ComputePenetration(ca, t.position, t.rotation, cb, b.transform.position, b.transform.rotation, out _, out float d) && d > 0.04f) Note($"OVERLAP {Who(a)} / {Who(b)}", t.position, d);
+                    if (Physics.ComputePenetration(ca, t.position, t.rotation, cb, b.transform.position, b.transform.rotation, out _, out float d) && d > 0.04f)
+                    {
+                        if (a is TownCar && b is TownCar && Trace.Count < 4 && Past.ContainsKey(a) && Past.ContainsKey(b)) Trace.Add($"d={d:0.00}\n A {string.Join(" | ", Past[a])}\n B {string.Join(" | ", Past[b])}");
+                        Note($"OVERLAP {Who(a)} / {Who(b)}", t.position, d);
+                    }
                 }
                 if (!Still.TryGetValue(a, out var s) || (s.p - t.position).sqrMagnitude > 1f) Still[a] = (t.position, Time.time);
                 else if (Time.time - s.t > 40f && !(a is TrafficCar tc && tc.Hold)) Note($"STUCK {a.name}#{a.transform.GetSiblingIndex()}", t.position, Time.time - s.t);

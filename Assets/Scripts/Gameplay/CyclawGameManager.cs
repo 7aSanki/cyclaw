@@ -84,6 +84,7 @@ namespace Cyclaw
 
         private Transform _actors;
         private TrafficDirector _traffic;
+        public TrafficDirector Traffic => _traffic;
         private Material _daySky, _nightSky;
         private VolumeProfile _profile;
         private readonly List<Light> _lampPool = new List<Light>();

@@ -21,3 +21,8 @@
 *.opendb
 *.VC.db
 /Tools/Character/build/
+
+# Bought or downloaded asset packs: their licences allow use in the game but not publishing the files
+/Tools/many things/
+/Assets/ThirdParty/
+/Assets/ThirdParty.meta

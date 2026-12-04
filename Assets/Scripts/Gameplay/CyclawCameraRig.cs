@@ -1,9 +1,11 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 namespace Cyclaw
 {
     /// <summary>
-    /// Chase camera that stays out of walls, always level, looks around with the E-key look,
+    /// Chase camera that stays out of walls and always level. The mouse turns it freely round the rider and it stays where it was pointed;
+    /// the E-key look only turns the rider's head. [C] or the middle button goes back behind the rider. It
     /// follows the ragdoll after a fall, and frames the rider for the title, garage and result screens.
     /// </summary>
     public class CyclawCameraRig : MonoBehaviour
@@ -16,6 +18,10 @@ namespace Cyclaw
         private GameState _mode = GameState.Title;
         private float _yaw, _shake, _shakeAmp, _shakeDur = 0.3f, _orbit, _dist = Distance;
         private Vector3 _focus;
+        // Where the mouse points, relative to the direction of travel
+        private float _turn, _tilt, _turnTo, _tiltTo;
+        private bool _home, _grabbed;
+        private int _skip;
         private Light _fill;
 
         public void SetMode(GameState s)
@@ -40,7 +46,38 @@ namespace Cyclaw
             _yaw = target.transform.eulerAngles.y;
             _focus = target.transform.position;
             _dist = Distance;
+            _turn = _tilt = _turnTo = _tiltTo = 0f;
+            _home = false;
         }
+
+        private void Mouse()
+        {
+            bool ride = _mode == GameState.Playing && Time.timeScale > 0f && Application.isFocused && !target.DebugDriven;
+            if (ride != _grabbed)
+            {
+                _grabbed = ride;
+                Cursor.lockState = ride ? CursorLockMode.Locked : CursorLockMode.None;
+                Cursor.visible = !ride;
+                _skip = 3; // the jump to the middle of the window is not a movement
+            }
+            var m = UnityEngine.InputSystem.Mouse.current;
+            if (!ride || m == null) return;
+            if (_skip > 0) { _skip--; return; }
+            Point(m.delta.ReadValue());
+            if (m.middleButton.wasPressedThisFrame || Keyboard.current != null && Keyboard.current.cKey.wasPressedThisFrame) _home = true;
+        }
+
+        /// <summary>Turns the camera by this many pixels of mouse movement.</summary>
+        public void Point(Vector2 pixels)
+        {
+            if (pixels.sqrMagnitude < 0.01f) return;
+            float k = Mathf.Lerp(0.03f, 0.22f, CyclawSettings.MouseSpeed);
+            _turnTo += Mathf.Clamp(pixels.x, -400f, 400f) * k;
+            _tiltTo = Mathf.Clamp(_tiltTo - Mathf.Clamp(pixels.y, -300f, 300f) * k * 0.8f, -16f, 48f);
+            _home = false;
+        }
+
+        private void OnDisable() { Cursor.lockState = CursorLockMode.None; Cursor.visible = true; _grabbed = false; }
 
         public void TriggerShake(float duration = 0.3f, float amplitude = 0.2f)
         {
@@ -53,6 +90,7 @@ namespace Cyclaw
         {
             if (target == null) return;
             float dt = Time.unscaledDeltaTime;
+            Mouse();
             switch (_mode)
             {
                 case GameState.Title: Showcase(new Vector3(0.95f, 0.05f, 0f), 4.4f, 206f, 16f, 44f, dt); break;
@@ -88,13 +126,19 @@ namespace Cyclaw
             _focus = (want - _focus).sqrMagnitude > 400f ? want : Vector3.Lerp(_focus, want, 1f - Mathf.Exp(-(fallen ? 7f : 22f) * dt));
 
             if (!fallen) _yaw = Mathf.LerpAngle(_yaw, target.transform.eulerAngles.y, 1f - Mathf.Exp(-5.5f * dt));
-            float peek = target.GetCameraLookPeekYaw();
-            Quaternion rot = Quaternion.Euler(0f, _yaw + peek, 0f);
+            if (_home)
+            {
+                _turnTo = Mathf.Lerp(_turnTo, Mathf.Round(_turnTo / 360f) * 360f, 1f - Mathf.Exp(-9f * dt)); _tiltTo = Mathf.Lerp(_tiltTo, 0f, 1f - Mathf.Exp(-9f * dt));
+                if (Mathf.Abs(Mathf.DeltaAngle(_turnTo, 0f)) < 0.2f) { _turnTo = _turn = _tiltTo = 0f; _home = false; }
+            }
+            float soft = 1f - Mathf.Exp(-26f * dt);
+            _turn = Mathf.Lerp(_turn, _turnTo, soft); _tilt = Mathf.Lerp(_tilt, _tiltTo, soft);
+            Quaternion rot = Quaternion.Euler(0f, _yaw + _turn, 0f), pitch = Quaternion.AngleAxis(_tilt, rot * Vector3.right);
             float speed01 = Mathf.Clamp01(target.CurrentSpeed / 9f);
 
             Vector3 pivot = _focus + Vector3.up * 1.45f;
             float desiredDist = fallen ? 4.8f : Distance + speed01 * 0.45f;
-            Vector3 offset = rot * new Vector3(0.0f, Height - 1.45f + (fallen ? 0.9f : 0f), -desiredDist);
+            Vector3 offset = pitch * (rot * new Vector3(0.0f, Height - 1.45f + (fallen ? 0.9f : 0f), -desiredDist));
             float clear = offset.magnitude;
             if (Physics.SphereCast(pivot, 0.22f, offset.normalized, out RaycastHit hit, clear, CyclawLayers.WorldMask, QueryTriggerInteraction.Ignore))
                 clear = Mathf.Max(0.9f, hit.distance);
@@ -102,7 +146,7 @@ namespace Cyclaw
             _dist = clear < _dist ? Mathf.Lerp(_dist, clear, 1f - Mathf.Exp(-25f * dt)) : Mathf.Lerp(_dist, clear, 1f - Mathf.Exp(-3f * dt));
             Vector3 pos = pivot + offset.normalized * _dist;
 
-            Vector3 look = fallen ? _focus + Vector3.up * 0.5f : _focus + Vector3.up * 1.30f + rot * Vector3.forward * 4.5f;
+            Vector3 look = fallen ? _focus + Vector3.up * 0.5f : pivot + pitch * (Vector3.down * 0.15f + rot * Vector3.forward * 4.5f);
             Quaternion q = Quaternion.LookRotation(look - pos, Vector3.up);
 
             if (_shake > 0f)

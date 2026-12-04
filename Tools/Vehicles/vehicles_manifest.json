@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "blenderVersion": "5.2.3 LTS",
+  "coordinateSystem": {
+    "blender": "+Y forward, +Z up, +X right, ground Z=0, units=meters",
+    "unityAfterFbxImport": "+Z forward, +Y up, +X right, ground Y=0, scale=1.0"
+  },
+  "animations": [
+    {
+      "name": "Idle",
+      "frames": 60,
+      "fps": 30,
+      "loop": true,
+      "description": "Engine idle vibration micro-heave on Body"
+    },
+    {
+      "name": "Drive_Cruise",
+      "frames": 30,
+      "fps": 30,
+      "loop": true,
+      "description": "Smooth forward driving loop: all 4 wheels spin 2x + subtle suspension bob"
+    },
+    {
+      "name": "Brake_Stop",
+      "frames": 40,
+      "fps": 30,
+      "loop": false,
+      "description": "Decelerating wheels to stop + forward braking nose-dive pitch on Body"
+    }
+  ],
+  "vehicles": [
+    {
+      "id": "01_JP_Compact_Hatch",
+      "displayName": "Japanese Compact Hatchback",
+      "displayNameAr": "هاتشباك يابانية (يارس/فيت)",
+      "trafficCarSlot": "Normal_0",
+      "fbx": "Tools/Vehicles/Models/01_JP_Compact_Hatch.fbx",
+      "glb": "Tools/Vehicles/Models/01_JP_Compact_Hatch.glb",
+      "previewPng": "Tools/Vehicles/Renders/01_JP_Compact_Hatch.png",
+      "defaultPaintHex": "#C82832",
+      "wheelRadius": 0.305,
+      "length": 3.92,
+      "width": 1.68,
+      "hasSiren": false
+    },
+    {
+      "id": "02_JP_Kei_TallWagon",
+      "displayName": "Japanese Kei Tall Wagon",
+      "displayNameAr": "كي-كار عائلية (N-BOX)",
+      "trafficCarSlot": "Normal_1",
+      "fbx": "Tools/Vehicles/Models/02_JP_Kei_TallWagon.fbx",
+      "glb": "Tools/Vehicles/Models/02_JP_Kei_TallWagon.glb",
+      "previewPng": "Tools/Vehicles/Renders/02_JP_Kei_TallWagon.png",
+      "defaultPaintHex": "#D9C3A3",
+      "wheelRadius": 0.285,
+      "length": 3.38,
+      "width": 1.48,
+      "hasSiren": false
+    },
+    {
+      "id": "03_JP_Kei_Truck",
+      "displayName": "Japanese Kei Mini Truck",
+      "displayNameAr": "بيك-أب ياباني صغير (軽トラ)",
+      "trafficCarSlot": "Normal_2",
+      "fbx": "Tools/Vehicles/Models/03_JP_Kei_Truck.fbx",
+      "glb": "Tools/Vehicles/Models/03_JP_Kei_Truck.glb",
+      "previewPng": "Tools/Vehicles/Renders/03_JP_Kei_Truck.png",
+      "defaultPaintHex": "#F1F3F5",
+      "wheelRadius": 0.275,
+      "length": 3.36,
+      "width": 1.48,
+      "hasSiren": false
+    },
+    {
+      "id": "04_JP_Minivan_MPV",
+      "displayName": "Japanese Family Minivan",
+      "displayNameAr": "ميني فان عائلية (ألفارد/سيرينا)",
+      "trafficCarSlot": "Normal_3",
+      "fbx": "Tools/Vehicles/Models/04_JP_Minivan_MPV.fbx",
+      "glb": "Tools/Vehicles/Models/04_JP_Minivan_MPV.glb",
+      "previewPng": "Tools/Vehicles/Renders/04_JP_Minivan_MPV.png",
+      "defaultPaintHex": "#1E3252",
+      "wheelRadius": 0.335,
+      "length": 4.56,
+      "width": 1.8,
+      "hasSiren": false
+    },
+    {
+      "id": "05_JP_Police_Crown",
+      "displayName": "Tokyo Police Patocar",
+      "displayNameAr": "سيارة شرطة طوكيو (كراون)",
+      "trafficCarSlot": "Police",
+      "fbx": "Tools/Vehicles/Models/05_JP_Police_Crown.fbx",
+      "glb": "Tools/Vehicles/Models/05_JP_Police_Crown.glb",
+      "previewPng": "Tools/Vehicles/Renders/05_JP_Police_Crown.png",
+      "defaultPaintHex": "#F4F6F9",
+      "wheelRadius": 0.32,
+      "length": 4.46,
+      "width": 1.76,
+      "hasSiren": true
+    },
+    {
+      "id": "06_JP_Ambulance_HiMedic",
+      "displayName": "Japanese HiMedic Ambulance",
+      "displayNameAr": "إسعاف طوكيو (هايميديك)",
+      "trafficCarSlot": "Ambulance",
+      "fbx": "Tools/Vehicles/Models/06_JP_Ambulance_HiMedic.fbx",
+      "glb": "Tools/Vehicles/Models/06_JP_Ambulance_HiMedic.glb",
+      "previewPng": "Tools/Vehicles/Renders/06_JP_Ambulance_HiMedic.png",
+      "defaultPaintHex": "#F5F7FA",
+      "wheelRadius": 0.36,
+      "length": 5.3,
+      "width": 1.88,
+      "hasSiren": true
+    },
+    {
+      "id": "07_JP_Fire_Pumper",
+      "displayName": "Japanese Municipal Fire Truck",
+      "displayNameAr": "إطفائية يابانية (بومبر)",
+      "trafficCarSlot": "FireEngine",
+      "fbx": "Tools/Vehicles/Models/07_JP_Fire_Pumper.fbx",
+      "glb": "Tools/Vehicles/Models/07_JP_Fire_Pumper.glb",
+      "previewPng": "Tools/Vehicles/Renders/07_JP_Fire_Pumper.png",
+      "defaultPaintHex": "#CC1B24",
+      "wheelRadius": 0.4,
+      "length": 5.9,
+      "width": 1.92,
+      "hasSiren": true
+    },
+    {
+      "id": "08_JP_Garbage_Packer",
+      "displayName": "Japanese Refuse Packer Truck",
+      "displayNameAr": "شاحنة قمامة بلدية يابانية",
+      "trafficCarSlot": "Garbage",
+      "fbx": "Tools/Vehicles/Models/08_JP_Garbage_Packer.fbx",
+      "glb": "Tools/Vehicles/Models/08_JP_Garbage_Packer.glb",
+      "previewPng": "Tools/Vehicles/Renders/08_JP_Garbage_Packer.png",
+      "defaultPaintHex": "#2E9B63",
+      "wheelRadius": 0.38,
+      "length": 5.75,
+      "width": 1.88,
+      "hasSiren": true
+    },
+    {
+      "id": "09_JP_Tokyo_Taxi",
+      "displayName": "Tokyo JPN TAXI",
+      "displayNameAr": "تاكسي طوكيو الحديث (JPN TAXI)",
+      "trafficCarSlot": "Normal_4",
+      "fbx": "Tools/Vehicles/Models/09_JP_Tokyo_Taxi.fbx",
+      "glb": "Tools/Vehicles/Models/09_JP_Tokyo_Taxi.glb",
+      "previewPng": "Tools/Vehicles/Renders/09_JP_Tokyo_Taxi.png",
+      "defaultPaintHex": "#162442",
+      "wheelRadius": 0.315,
+      "length": 4.4,
+      "width": 1.7,
+      "hasSiren": false
+    },
+    {
+      "id": "10_JP_Delivery_Van",
+      "displayName": "Japanese Parcel Delivery Van",
+      "displayNameAr": "فان توصيل طرود ياباني",
+      "trafficCarSlot": "Normal_5",
+      "fbx": "Tools/Vehicles/Models/10_JP_Delivery_Van.fbx",
+      "glb": "Tools/Vehicles/Models/10_JP_Delivery_Van.glb",
+      "previewPng": "Tools/Vehicles/Renders/10_JP_Delivery_Van.png",
+      "defaultPaintHex": "#EDE5D2",
+      "wheelRadius": 0.34,
+      "length": 4.76,
+      "width": 1.76,
+      "hasSiren": false
+    }
+  ]
+}
