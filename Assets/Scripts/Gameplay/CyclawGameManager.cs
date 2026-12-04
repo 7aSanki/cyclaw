@@ -507,41 +507,74 @@ namespace Cyclaw
             if (mapAnchor.ActiveStageSpine.Count < 2) return;
             _traffic = Zone<TrafficDirector>("Traffic");
             _traffic.Begin(this);
-            // Course 5 and free roam use the real through roads; courses 1-4 keep their own road with its cross streets
-            bool net = FreeRide || CurrentStage.route == 2;
-            if (net) _traffic.BuildNetwork(mapAnchor.BuildRoadNetwork());
+            _traffic.BuildNetwork(mapAnchor.BuildRoadNetwork(FreeRide));
+            _junctions.Clear();
+            Physics.SyncTransforms();
+            foreach (var (at, name) in JunctionLights.ReadPlaces())
+            {
+                // Courses keep their own stop signs; a signal right beside one would contradict it
+                if (!FreeRide && !JunctionNearCourse(at)) continue;
+                var j = Zone<JunctionLights>("Junction_" + at.x + "_" + at.z);
+                if (j.Find(this, _traffic.Roads, at, name)) _junctions.Add(j); else Destroy(j.gameObject);
+            }
             for (int c = 0; c < mapAnchor.CourseCount; c++)
             {
                 mapAnchor.Bind(c);
                 StageLayout layout = FreeRide ? StageLayout.Free(c) : StageLayout.For(CurrentStage.index);
                 if (menu) layout = StageLayout.ForMenu(layout);
-                SpawnCourse(layout, net, menu, FreeRide ? (c == 0 ? 0f : c == 1 ? 175f : 330f) : 0f, c);
-                if (!net)
-                {
-                    _traffic.Fill(_traffic.Roads[0], layout.carsSameWay, layout.carsOncoming, CurrentStage.hasPolicePatrol);
-                    for (int i = 1; i < _traffic.Roads.Count; i++) _traffic.FillShort(_traffic.Roads[i]);
-                }
+                SpawnSignals(layout);
+            }
+            for (int i = 0; i < _junctions.Count; i++) _junctions[i].Build(i * 7.3f);
+            for (int c = 0; c < mapAnchor.CourseCount; c++)
+            {
+                mapAnchor.Bind(c);
+                StageLayout layout = FreeRide ? StageLayout.Free(c) : StageLayout.For(CurrentStage.index);
+                if (menu) layout = StageLayout.ForMenu(layout);
+                SpawnCourse(layout, menu, FreeRide ? (c == 0 ? 0f : c == 1 ? 175f : 330f) : 0f, c);
             }
             BindMain();
-            if (net)
-                for (int i = 0; i < _traffic.Roads.Count; i++)
-                    _traffic.Fill(_traffic.Roads[i], i == 2 ? 5 : 3, i == 2 ? 6 : 4, CurrentStage.hasPolicePatrol && (FreeRide ? i == 1 : i == 2));
+            Physics.SyncTransforms();
+            var own = _traffic.RoadAtPlayer();
+            StageLayout main = StageLayout.For(CurrentStage.index);
+            for (int i = 0; i < _traffic.Roads.Count; i++)
+            {
+                var r = _traffic.Roads[i];
+                bool course = !FreeRide && i < 2 && CurrentStage.route != 2; // the course's own share of cars on its two roads
+                int same = course ? main.carsSameWay : i == 2 ? 5 : 3, on = course ? main.carsOncoming : i == 2 ? 6 : 4;
+                if (menu && r == own) same = 0;
+                _traffic.Fill(r, same, on, CurrentStage.hasPolicePatrol && i == (FreeRide ? 1 : CurrentStage.route == 2 ? 2 : CurrentStage.route == 1 ? 1 : 0));
+            }
         }
 
-        private void SpawnCourse(StageLayout layout, bool net, bool menu, float from, int course)
+        private readonly List<JunctionLights> _junctions = new List<JunctionLights>();
+        public IReadOnlyList<JunctionLights> Junctions => _junctions;
+
+        private bool JunctionNearCourse(Vector3 at)
+        {
+            mapAnchor.Bind(0);
+            mapAnchor.EvaluateRoadPosition(at, out _, out _, out float s, out Vector3 near, out _);
+            float off = new Vector2(near.x - at.x, near.z - at.z).magnitude;
+            foreach (float q in StageLayout.For(CurrentStage.index).stops) if (off < 15f && Mathf.Abs(q - s) < 34f) return false;
+            return off < 260f;
+        }
+
+        private void SpawnSignals(StageLayout layout)
         {
             float goal = mapAnchor.ActiveRouteLength - 4f;
-            if (!menu && !FreeRide) Zone<StageGoalArch>("Goal").Setup(this);
-            var signals = new List<TrafficSignalZone>();
             for (int i = 0; i < layout.signals.Count; i++)
             {
                 // Junction lights just past the goal still run so the traffic there makes sense
                 if (layout.signals[i].stopS > goal + 25f) break;
                 var z = Zone<TrafficSignalZone>("Signal_" + i);
-                z.Setup(this, layout.signals[i], i * 6.5f + 2f);
-                signals.Add(z);
+                z.Setup(this, layout.signals[i], i * 6.5f + 2f, _junctions);
+                _traffic.AddSignal(z);
             }
-            if (net) foreach (var z in signals) _traffic.AddSignal(z); else _traffic.BuildCourse(layout, signals);
+        }
+
+        private void SpawnCourse(StageLayout layout, bool menu, float from, int course)
+        {
+            float goal = mapAnchor.ActiveRouteLength - 4f;
+            if (!menu && !FreeRide) Zone<StageGoalArch>("Goal").Setup(this);
             foreach (float s in layout.stops) if (s < goal - 12f) { var z = Zone<StopSignZone>("Stop_" + s); z.Setup(this, s); _traffic.AddZone(z); }
             if (layout.driveway > 0f && !menu) Zone<StopSignZone>("Driveway").Setup(this, layout.driveway, true);
             int k = CurrentStage.index + course;

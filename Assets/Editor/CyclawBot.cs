@@ -116,6 +116,7 @@ namespace Cyclaw.EditorTools
                     float d = s.S - front;
                     if (d > -0.2f && (s.Color == SignalColor.Red || (s.Color == SignalColor.Yellow && d > p.CurrentSpeed * p.CurrentSpeed / 10f))) gap = Mathf.Min(gap, d);
                 }
+                foreach (var j in gm.Junctions) { float d = j.RedAhead(p.transform.position + p.transform.forward * 0.95f, p.transform.forward); if (d > 1f || p.CurrentSpeed < 2f) gap = Mathf.Min(gap, d); }
                 foreach (var z in Object.FindObjectsByType<CrosswalkZone>())
                 {
                     float d = z.S - 3.2f - front;

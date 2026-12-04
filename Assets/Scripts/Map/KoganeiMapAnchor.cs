@@ -49,8 +49,7 @@ namespace Cyclaw
             public readonly List<Vector3> line = new List<Vector3>();
             public readonly List<float> cum = new List<float>();
             public readonly Dictionary<int, float> edges = new Dictionary<int, float>();
-            public float length, trafficOffset;
-            public RoadPath traffic;
+            public float length;
             /// <summary>From here on the road is a dual carriageway: the oncoming side is beyond the median.</summary>
             public float dividedFrom = float.MaxValue;
         }
@@ -64,9 +63,6 @@ namespace Cyclaw
 
         public IReadOnlyList<Vector3> ActiveStageSpine => _activeCenterline;
         public float ActiveRouteLength { get => C.length; private set => C.length = value; }
-        /// <summary>Whole road for AI cars; path distance = route distance + TrafficPathOffset.</summary>
-        public RoadPath TrafficPath { get => C.traffic; private set => C.traffic = value; }
-        public float TrafficPathOffset { get => C.trafficOffset; private set => C.trafficOffset = value; }
         public bool Divided(float s) => s > C.dividedFrom;
 
         // Tohachi-doro, measured on the road mesh (x, z). The course keeps 5.9 m from the kerb of the westbound carriageway.
@@ -266,8 +262,11 @@ namespace Cyclaw
             return dense;
         }
 
-        /// <summary>The real through roads: Shin-Koganei Kaido, Koganei Kaido and Tohachi-doro.</summary>
-        public RoadPath[] BuildRoadNetwork()
+        /// <summary>
+        /// The main roads, each from edge to edge of the map: Shin-Koganei Kaido, Koganei Kaido, Tohachi-doro and, in free roam,
+        /// Renjaku-dori and the street north of the station. The surveyed course lines are continued with OpenStreetMap geometry.
+        /// </summary>
+        public RoadPath[] BuildRoadNetwork(bool all)
         {
             var ta = Resources.Load<TextAsset>("koganei_routes_mats");
             var shin = new List<Vector3>(); var kaido = new List<Vector3>(); var tohachi = new List<Vector3>();
@@ -286,8 +285,63 @@ namespace Cyclaw
                 }
             }
             for (int i = 0; i < TohachiRoad.Length; i += 2) tohachi.Add(new Vector3(TohachiRoad[i], 4.5f, TohachiRoad[i + 1]));
-            Vector3 Snap(Vector3 q) => SnapToGround(q, 4f);
-            return new[] { new RoadPath(Densify(shin, Snap)), new RoadPath(Densify(kaido, Snap)), new RoadPath(Densify(tohachi, Snap)) };
+
+            var more = new Dictionary<string, List<Vector3>>();
+            foreach (string line in Resources.Load<TextAsset>("koganei_main_roads").text.Split('\n'))
+            {
+                if (line.Length < 3 || line[0] != 'M') continue;
+                string[] w = line.Trim().Split(' ');
+                if (w[2] != "1") continue;
+                var l = more[w[1]] = new List<Vector3>();
+                for (int i = 6; i + 1 < w.Length; i += 2) l.Add(new Vector3(float.Parse(w[i], System.Globalization.CultureInfo.InvariantCulture), 5f, float.Parse(w[i + 1], System.Globalization.CultureInfo.InvariantCulture)));
+            }
+            List<Vector3> Join(List<Vector3> road, string before, string after)
+            {
+                var r = new List<Vector3>();
+                Vector3 a = road[0], b = road[road.Count - 1], fa = (road[1] - a).normalized, fb = (b - road[road.Count - 2]).normalized;
+                if (before != null) foreach (var q in more[before]) if (Vector3.Dot(q - a, fa) < -7f) r.Add(q);
+                r.AddRange(road);
+                if (after != null) foreach (var q in more[after]) if (Vector3.Dot(q - b, fb) > 7f) r.Add(q);
+                return r;
+            }
+            Vector3 Snap(Vector3 q) { q.y = 60f; RoadY(q, 130f, out q.y); return q; }
+            var net = new List<RoadPath> { new RoadPath(Densify(Join(shin, "0S", "0N"), Snap)), new RoadPath(Densify(Join(kaido, "1S", "1N"), Snap)), new RoadPath(Densify(Join(tohachi, "2W", null), Snap)) };
+            if (all) { net.Add(new RoadPath(Densify(more["3"], Snap))); net.Add(new RoadPath(Densify(more["4"], Snap))); }
+            return net.ToArray();
+        }
+
+        private static readonly RaycastHit[] RoadHits = new RaycastHit[32];
+
+        /// <summary>Height of the surface a tyre stands on below this point: the highest paved surface, else the ground. Kerbs, hedges, bridges overhead and roofs never count.</summary>
+        public bool RoadY(Vector3 from, float depth, out float y)
+        {
+            int n = Physics.RaycastNonAlloc(from, Vector3.down, RoadHits, depth, groundLayerMask, QueryTriggerInteraction.Ignore);
+            float road = float.MinValue, ground = float.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                Collider c = RoadHits[i].collider;
+                if (!_surfaceCache.TryGetValue(c, out RoadSurfaceKind k)) _surfaceCache[c] = k = Classify(c.name);
+                if (k == RoadSurfaceKind.OffRoad) { if (c.name.StartsWith("Terrain")) ground = Mathf.Max(ground, RoadHits[i].point.y); }
+                else if (k == RoadSurfaceKind.Sidewalk) ground = Mathf.Max(ground, RoadHits[i].point.y);
+                else road = Mathf.Max(road, RoadHits[i].point.y);
+            }
+            y = road > -900f ? road : ground > -900f ? ground : from.y - Mathf.Min(depth * 0.5f, 3f);
+            return road > -900f;
+        }
+
+        /// <summary>What lies on top here (raised pavement wins over the asphalt beneath it).</summary>
+        public RoadSurfaceKind SurfaceAt(Vector3 from)
+        {
+            int n = Physics.RaycastNonAlloc(from, Vector3.down, RoadHits, 8f, groundLayerMask, QueryTriggerInteraction.Ignore);
+            RoadSurfaceKind best = RoadSurfaceKind.OffRoad; float y = float.MinValue;
+            for (int i = 0; i < n; i++)
+            {
+                Collider c = RoadHits[i].collider;
+                if (!_surfaceCache.TryGetValue(c, out RoadSurfaceKind k)) _surfaceCache[c] = k = Classify(c.name);
+                if (k == RoadSurfaceKind.OffRoad && !c.name.StartsWith("Terrain") || RoadHits[i].point.y <= y) continue;
+                y = RoadHits[i].point.y; best = k;
+            }
+            return best;
         }
 
         public void BuildStageRoute(StageDef stage)
@@ -334,22 +388,6 @@ namespace Cyclaw
             for (int i = 0; i <= endSeg; i++) _activeCenterline.Add(SnapToGround(source[i], 4f));
             endPt = SnapToGround(endPt, 4f);
             if ((endPt - _activeCenterline[_activeCenterline.Count - 1]).magnitude > 0.5f) _activeCenterline.Add(endPt);
-
-            // Traffic keeps driving beyond both ends of the player's course
-            var full = new List<Vector3>();
-            foreach (var m in new[] { new Vector3(-498.35f, 3.87f, 895.37f), new Vector3(-478.82f, 3.87f, 863.24f), new Vector3(-459.59f, 3.83f, 831.49f), new Vector3(-447.11f, 3.79f, 810.98f) })
-                full.Add(MayaToUnity(m));
-            float pre = 0f;
-            full.Add(source[0]);
-            for (int i = 1; i < full.Count; i++) pre += Vector2.Distance(new Vector2(full[i].x, full[i].z), new Vector2(full[i - 1].x, full[i - 1].z));
-            for (int i = 1; i < source.Count; i++) full.Add(source[i]);
-            // The Maya centreline has few vertices on the station hill; re-sample it on the real asphalt every 4 m
-            var raw = new RoadPath(full);
-            var dense = new List<Vector3>();
-            for (float s = 0f; s < raw.Length; s += 4f) dense.Add(SnapToGround(raw.Sample(s, 0f, out _), 4f));
-            dense.Add(SnapToGround(full[full.Count - 1], 4f));
-            TrafficPath = new RoadPath(dense);
-            TrafficPathOffset = pre;
 
             // Compute cumulative arc length
             float totalLen = 0f;

@@ -21,7 +21,7 @@ namespace Cyclaw
         public static readonly Rect Bounds = Rect.MinMaxRect(-520f, -915f, 760f, 965f);
 
         /// <summary>from / to: the part residents use; it ends at the kerb where the street meets a main road.</summary>
-        public class Street { public float width, from, to; public Vector3[] pts; public RoadPath path; }
+        public class Street { public float width, from, to; /* carries the through traffic */ public bool main; public Vector3[] pts; public RoadPath path; }
         public readonly List<Street> Streets = new List<Street>();
         private readonly Dictionary<Vector2Int, List<(Street st, float s)>> _streetGrid = new Dictionary<Vector2Int, List<(Street, float)>>();
 
@@ -105,13 +105,33 @@ namespace Cyclaw
 
         private void TrimAtMainRoads()
         {
+            var through = new List<RoadPath>();
+            foreach (string line in Resources.Load<TextAsset>("koganei_main_roads").text.Split('\n'))
+            {
+                string[] w = line.Trim().Split(' ');
+                if (w[0] != "M" || w[2] != "1") continue;
+                var l = new List<Vector3>();
+                for (int i = 6; i + 1 < w.Length; i += 2) l.Add(new Vector3(float.Parse(w[i], CultureInfo.InvariantCulture), 0, float.Parse(w[i + 1], CultureInfo.InvariantCulture)));
+                through.Add(new RoadPath(l));
+            }
             foreach (var s in Streets)
             {
-                if (s.width >= 9.5f) continue;
+                s.main = s.width >= 9.5f;
+                if (s.width < 6f || s.main) continue;
+                foreach (var r in through)
+                {
+                    bool on = true;
+                    foreach (float k in new[] { 0.2f, 0.5f, 0.8f }) { r.Project(s.path.Sample(s.path.Length * k, 0f, out _), out float off); on &= off < 6f; }
+                    s.main |= on;
+                }
+            }
+            foreach (var s in Streets)
+            {
+                if (s.main) continue;
                 float Cut(Vector3 end)
                 {
                     float c = 0f;
-                    foreach (var m in Streets) if (m.width >= 9.5f) { m.path.Project(end, out float off); float edge = m.width * 0.5f + 3.4f; if (off < edge) c = Mathf.Max(c, edge - off); }
+                    foreach (var m in Streets) if (m.main) { m.path.Project(end, out float off); float edge = m.width * 0.5f + 3.4f; if (off < edge) c = Mathf.Max(c, edge - off); }
                     return c;
                 }
                 s.from = Cut(s.pts[0]); s.to = s.path.Length - Cut(s.pts[s.pts.Length - 1]);

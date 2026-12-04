@@ -182,10 +182,13 @@ namespace Cyclaw
         }
     }
 
-    /// <summary>The refuse collectors have the lane until the last bag is in: wait behind them, or look back and overtake.</summary>
+    /// <summary>
+    /// A refuse truck on its round: it comes with the traffic, pulls up at the bags, the crew jumps off and works until the last bag is in,
+    /// then it drives on and returns later. Wait behind it, or look back and overtake.
+    /// </summary>
     public class GarbageZone : RouteZone
     {
-        private const int Bags = 7;
+        private const int Bags = 10;
         private TrafficCar _truck;
         private readonly List<Transform> _pile = new List<Transform>();
         private readonly ChunkyCharacter[] _crew = new ChunkyCharacter[2];
@@ -193,8 +196,9 @@ namespace Cyclaw
         private readonly Transform[] _carry = new Transform[2];
         private readonly float[] _rest = { 0f, 0.9f };
         private int _left = Bags;
-        private bool _active, _finished, _passed;
-        private float _waited, _kerb;
+        private bool _active, _passed;
+        private float _waited, _kerb, _next = 1f, _at;
+        private int _way = 1;
 
         public void Setup(CyclawGameManager gm, float s, TrafficDirector dir)
         {
@@ -206,7 +210,6 @@ namespace Cyclaw
             Vector3 here = Map.SampleRouteByDistance(s, 0f, out Vector3 f);
             foreach (var r in dir.Roads)
             {
-                if (r.shortRoad) continue;
                 float q = r.path.Project(here, out float off);
                 r.path.Sample(q, 0f, out Vector3 rf);
                 if (off >= best || Mathf.Abs(Vector3.Dot(rf, f)) < 0.8f) continue;
@@ -215,16 +218,8 @@ namespace Cyclaw
             }
             if (road == null) { enabled = false; return; }
             _truck = dir.Add(road, way, at, 0, CarKind.Garbage);
-            _truck.Hold = true;
-
-            var rng = new System.Random(Mathf.RoundToInt(s));
-            for (int i = 0; i < Bags; i++)
-            {
-                var b = Bag(transform, i);
-                b.localPosition = OnGround(-3.3f - i % 4 * 0.5f, -(_kerb + 0.65f + i / 4 * 0.45f)) + Vector3.up * 0.2f;
-                b.localRotation = Quaternion.Euler(0, rng.Next(360), 0);
-                _pile.Add(b);
-            }
+            _at = at; _way = way;
+            PutOut();
             for (int i = 0; i < 2; i++)
             {
                 _root[i] = new GameObject("Collector") { layer = CyclawLayers.Actor }.transform;
@@ -237,8 +232,22 @@ namespace Cyclaw
                 _carry[i] = Bag(_crew[i].HandSegment(1), i + 3);
                 _carry[i].localPosition = new Vector3(0, -0.58f, 0.05f);
                 _carry[i].gameObject.SetActive(false);
-                _root[i].localPosition = OnGround(-3.4f - i, -(_kerb + 0.5f));
+                _root[i].gameObject.SetActive(false); // in the cab until the truck stops
             }
+        }
+
+        // The neighbours put their bags out
+        private void PutOut()
+        {
+            var rng = new System.Random(Mathf.RoundToInt(S));
+            for (int i = _pile.Count; i < Bags; i++)
+            {
+                var b = Bag(transform, i);
+                b.localPosition = OnGround(-3.3f - i % 4 * 0.5f, -(_kerb + 0.65f + i / 4 * 0.45f)) + Vector3.up * 0.2f;
+                b.localRotation = Quaternion.Euler(0, rng.Next(360), 0);
+                _pile.Add(b);
+            }
+            _left = Bags;
         }
 
         private static Transform Bag(Transform parent, int i)
@@ -253,11 +262,10 @@ namespace Cyclaw
         private void Update()
         {
             if (!Live() || !Gm.WorldLive || _truck == null) return;
-            float d = Ahead - _truck.Half; // metres to the tail of the truck
-            if (!_active && Gm.State == GameState.Playing && D > 0f && OnCourse && d < 42f && d > -10f) _active = true;
-            float dt = Time.deltaTime;
+            float d = Ahead - _truck.Half, dt = Time.deltaTime; // metres to the tail of the truck
+            if (!_active) Round(dt);
             for (int i = 0; i < 2; i++) Work(i, dt);
-            if (Gm.State != GameState.Playing || _finished || !OnCourse || D < 0f) return;
+            if (Gm.State != GameState.Playing || !_active || !OnCourse || D < 0f) return;
 
             if (d > -10f && d < 40f) Gm.AllowCentre();
             if (d > 0f && d < 34f)
@@ -273,12 +281,39 @@ namespace Cyclaw
             }
         }
 
+        private void Round(float dt)
+        {
+            if (_truck.OnRoad)
+            {
+                if (float.IsNaN(_truck.StopAt) || !_truck.Arrived) return;
+                _truck.Hold = _active = true;
+                _passed = false; _waited = 0f;
+                for (int i = 0; i < 2; i++)
+                {
+                    _root[i].localPosition = OnGround(-_truck.Half - 0.8f - i * 0.6f, -2.2f - i * 0.5f);
+                    _rest[i] = i * 0.5f;
+                    _carry[i].gameObject.SetActive(false);
+                    _root[i].gameObject.SetActive(true);
+                }
+                return;
+            }
+            _next -= dt;
+            if (_next > 0f || Gm.RouteDist > 90f || Mathf.Abs(Gm.PlayerS - S) > 185f) return;
+            _next = 0.5f;
+            if (_pile.Count < Bags)
+            {
+                if ((Player.transform.position - transform.position).magnitude < 45f) return;
+                PutOut();
+            }
+            for (float back = 26f; back < 135f; back += 9f)
+                if (_truck.EnterAt(_at - _way * back)) { _truck.StopAt = _at; return; }
+        }
+
         // pile -> hopper -> pile, until nothing is left
         private void Work(int i, float dt)
         {
             if (_root[i] == null || !_root[i].gameObject.activeSelf) return;
             var c = _crew[i];
-            if (!_active) { c.PoseIdle(Time.time + i * 2f); return; }
             if (_rest[i] > 0f) { _rest[i] -= dt; c.PoseIdle(Time.time); return; }
             bool carrying = _carry[i].gameObject.activeSelf;
             if (!carrying && _pile.Count == 0)
@@ -301,18 +336,19 @@ namespace Cyclaw
                 else { Destroy(_pile[_pile.Count - 1].gameObject); _pile.RemoveAt(_pile.Count - 1); _carry[i].gameObject.SetActive(true); }
                 return;
             }
-            Vector3 step = Vector3.MoveTowards(p, goal, 2.0f * dt);
+            Vector3 step = Vector3.MoveTowards(p, goal, 1.6f * dt);
             step.y = Mathf.Lerp(p.y, goal.y, 1f - Mathf.Exp(-8f * dt));
             _root[i].localPosition = step;
             _root[i].localRotation = Quaternion.Slerp(_root[i].localRotation, Quaternion.LookRotation(to), 1f - Mathf.Exp(-10f * dt));
-            c.PoseWalk(2.0f, dt);
+            c.PoseWalk(1.6f, dt);
             if (carrying) c.PoseArmLocal(1, c.ShoulderLocal(1) + new Vector3(0.14f, -0.46f, 0.18f), Vector3.right);
         }
 
         private void Finish()
         {
-            _finished = true;
-            _truck.Hold = false;
+            _active = _truck.Hold = false;
+            _truck.StopAt = float.NaN;
+            _next = 75f; // the next round
             if (Gm.State != GameState.Playing || _passed || D < 0f) return;
             if (_waited > 2.0f) Gm.AwardSafeBonus("作業が終わるまで 待ってあげた！", 40);
         }

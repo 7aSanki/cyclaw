@@ -70,7 +70,7 @@ namespace Cyclaw
                 l.stops = stage == 0 ? new[] { 36f } : stage == 1 ? new[] { 445f } : new[] { 656f };
                 l.crossings = stage == 0 ? new[] { 98f } : stage == 1 ? new[] { 98f, 540f } : new[] { 98f, 400f, 710f };
                 l.cats = stage == 0 ? new[] { 262f } : stage == 1 ? new[] { 208f, 500f } : new[] { 208f, 820f };
-                l.trash = stage == 0 ? new[] { 212f } : stage == 1 ? new float[0] : new[] { 470f };
+                l.trash = stage == 0 ? new[] { 212f } : stage == 1 ? new float[0] : new[] { 362f };
                 l.works = stage == 0 ? new float[0] : stage == 1 ? new[] { 385f } : new[] { 540f };
                 l.sirens = stage == 0 ? new float[0] : stage == 1 ? new[] { 170f } : new[] { 160f };
                 l.balls = stage == 1 ? new[] { 250f } : stage == 2 ? new[] { 262f } : new float[0];
@@ -139,7 +139,7 @@ namespace Cyclaw
             float from = course == 0 ? 0f : course == 1 ? 175f : 330f;
             float[] Cut(float[] a) { var k = new List<float>(); foreach (float v in a) if (v >= from) k.Add(v); return k.ToArray(); }
             l.signals.RemoveAll(g => g.stopS < from);
-            if (course == 0) { l.stops = new[] { 36f, 445f, 656f }; l.crossings = new[] { 98f, 400f, 710f }; l.sirens = new[] { 420f }; l.trash = new[] { 200f, 490f }; }
+            if (course == 0) { l.stops = new[] { 36f, 656f }; /* a real signal stands at the 445 m corner */ l.crossings = new[] { 98f, 400f, 710f }; l.sirens = new[] { 420f }; l.trash = new[] { 212f, 362f }; }
             l.stops = Cut(l.stops); l.crossings = Cut(l.crossings); l.cats = Cut(l.cats); l.works = Cut(l.works); l.trash = Cut(l.trash); l.sirens = Cut(l.sirens); l.balls = Cut(l.balls);
             return l;
         }

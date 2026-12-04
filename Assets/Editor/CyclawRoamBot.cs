@@ -101,9 +101,11 @@ namespace Cyclaw.EditorTools
             Vector3 target = off > 9f ? _st.path.Sample(_along, 0f, out _) : _st.path.Sample(_along + _dir * look, -_dir * _st.width * 0.24f, out _);
             float ang = Vector3.SignedAngle(p.transform.forward, Vector3.ProjectOnPlane(target - p.transform.position, Vector3.up), Vector3.up);
             bool busy = Physics.SphereCast(p.transform.position + Vector3.up * 0.9f, 0.4f, p.transform.forward, out _, 2.5f + p.CurrentSpeed * 0.9f, CyclawLayers.ActorMask | CyclawLayers.WorldMask);
-            float want = busy ? 1.2f : Mathf.Abs(ang) > 30f ? 2.2f : 5.5f;
+            float red = 999f;
+            foreach (var j in gm.Junctions) red = Mathf.Min(red, j.RedAhead(p.transform.position + p.transform.forward * 0.95f, p.transform.forward));
+            float want = red < 1.2f ? 0f : red < 14f ? Mathf.Min(4f, red * 0.5f) : busy ? 1.2f : Mathf.Abs(ang) > 30f ? 2.2f : 5.5f;
             p.SetDebugInput(true, p.CurrentSpeed > want + 0.4f ? -1f : 1f, Mathf.Clamp(ang / 16f, -1f, 1f));
-            _stuck = p.CurrentSpeed < 0.35f ? _stuck + Time.deltaTime : 0f;
+            _stuck = red > 3f && p.CurrentSpeed < 0.35f ? _stuck + Time.deltaTime : 0f;
             if (_stuck > 7f)
             {
                 _log.AppendLine($"stuck at {p.transform.position:0}");

@@ -58,6 +58,7 @@ namespace Cyclaw.EditorTools
             Physics.SyncTransforms();
             Tohachi();
             ShopSite();
+            MainRoads();
             TownBake();
             BikeRig();
             Debug.Log("[CyclawPolish] Done.");

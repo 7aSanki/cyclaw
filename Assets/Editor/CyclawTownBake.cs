@@ -184,7 +184,7 @@ namespace Cyclaw.EditorTools
             }
             // The survey grid ends at x = 633; Tohachi-doro and its houses carry on
             const float step = 15f;
-            int nx = 26, nz = 90; float x0 = 629f, z0 = -330f;
+            int nx = 26, nz = 137; float x0 = 629f, z0 = -995f;
             var y = new float[nx, nz];
             for (int i = 0; i < nx; i++) for (int j = 0; j < nz; j++)
             {
@@ -674,6 +674,20 @@ namespace Cyclaw.EditorTools
                 sb.Append('\n');
             }
             foreach (var (k, p) in points) if ((k == 'T' || k == 'V') && Clear(p, 0.6f)) { GroundAt(p.x, p.y, out bool st); if (!st && !Project(new Vector3(p.x, 5f, p.y), 10f, out _, out _, out _, out _)) sb.Append($"O {k} {N(p.x)} {N(TerrainY(p.x, p.y))} {N(p.y)} {rng.Next(360)} {rng.Next(90)}\n"); }
+            // Gardens and bare plots: a tree or a hedge where nothing else stands
+            int green = 0;
+            for (float gx = -555f; gx < 850f; gx += 15f)
+                for (float gz = -955f; gz < 1015f; gz += 15f)
+                {
+                    var q = V(gx + (float)rng.NextDouble() * 11f, gz + (float)rng.NextDouble() * 11f);
+                    if (rng.NextDouble() < 0.3 || !Clear(q, 2.6f) || Shopsite(q) || Near2(q) || patches.Any(a => (a.k != 'G') && In(q, a.p)) || Project(new Vector3(q.x, 5f, q.y), 13f, out _, out _, out _, out _)) continue;
+                    bool onStreet = false;
+                    for (int k = 0; k < 9 && !onStreet; k++) { float an = k * 0.785f, ra = k == 8 ? 0f : 2.9f; GroundAt(q.x + Mathf.Cos(an) * ra, q.y + Mathf.Sin(an) * ra, out onStreet); }
+                    float ty = TerrainY(q.x, q.y, -50f);
+                    if (onStreet || ty < -40f || !TopSurface(new Vector3(q.x, ty, q.y)).StartsWith("Terrain") || Physics.CheckCapsule(new Vector3(q.x, ty + 2f, q.y), new Vector3(q.x, ty + 4f, q.y), 1.3f, CyclawLayers.WorldMask)) continue;
+                    if (rng.NextDouble() < 0.72) sb.Append($"O T {N(q.x)} {N(ty)} {N(q.y)} {rng.Next(360)} {rng.Next(60)}\n"); else sb.Append($"O H {N(q.x)} {N(ty)} {N(q.y)} {rng.Next(360)} 0\n");
+                    green++;
+                }
             // Customers' cars at the two shops
             foreach (var (x, z, yaw, seed) in new[] { (540.2f, 529.6f, 88f, 2), (540.2f, 535.1f, -92f, 5), (540.2f, 540.6f, 88f, 7), (541.0f, 553.7f, 194f, 4), (567.0f, 532.6f, 78f, 9), (567.8f, 538.0f, 258f, 0) })
                 sb.Append($"O C {N(x)} {N(LotY(x))} {N(z)} {N(yaw)} {seed}\n");
@@ -694,7 +708,7 @@ namespace Cyclaw.EditorTools
                 m.EnableKeyword("_EMISSION"); m.SetTexture("_EmissionMap", A("town_atlas_lit")); m.SetColor("_EmissionColor", Color.black); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             });
             town.leafMat = _leafMat[0]; town.leafMat2 = _leafMat[1]; town.barkMat = _bark; town.leafMesh = _leaf[0]; town.trunkMesh = _trunk;
-            Debug.Log($"[CyclawPolish] town: {placed} buildings, {skipped} already there or on a road, {poles} poles, {walls} walls, {sb.Length / 1024} KB");
+            Debug.Log($"[CyclawPolish] town: {placed} buildings, {skipped} already there or on a road, {poles} poles, {walls} walls, {green} trees and hedges on bare plots, {sb.Length / 1024} KB");
         }
     }
 }

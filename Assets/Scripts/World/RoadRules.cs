@@ -79,7 +79,9 @@ namespace Cyclaw
     /// </summary>
     public class TrafficSignalZone : RouteZone
     {
-        private const float Green = 11f, Yellow = 3f, Red = 9.5f;
+        private const float Green = 11f, Yellow = 3f;
+        /// <summary>Long enough for the crossing road, which has its own lights.</summary>
+        private float Red => Gm.FreeRide ? 15f : 10.5f;
         public SignalColor Color { get; private set; } = SignalColor.Green;
         public float RedElapsed { get; private set; }
         public float CrossS { get; private set; }
@@ -87,6 +89,11 @@ namespace Cyclaw
         public float BackS { get; private set; }
         /// <summary>Cross traffic and pedestrians may go only after a short all-red gap and stop before the main road gets green.</summary>
         public bool CrossTrafficGo => Color == SignalColor.Red && RedElapsed > 1.3f && RedElapsed < Red - 3.2f;
+
+        /// <summary>What the crossing road sees.</summary>
+        public SignalColor CrossColor => Color != SignalColor.Red || RedElapsed < 1.6f || RedElapsed > Red - 1.4f ? SignalColor.Red : RedElapsed < Red - 4.2f ? SignalColor.Green : SignalColor.Yellow;
+        /// <summary>Stands before a junction whose other approaches have their own lights.</summary>
+        public JunctionLights Junction { get; private set; }
 
         private float _t, _prevFront;
         private bool _approachTrigger, _waited, _ticketed, _junction;
@@ -96,13 +103,16 @@ namespace Cyclaw
         private Light _glow;
         private static Material _off;
 
-        public void Setup(CyclawGameManager gm, SignalSpec spec, float phase)
+        public void Setup(CyclawGameManager gm, SignalSpec spec, float phase, List<JunctionLights> junctions)
         {
             Init(gm, spec.stopS);
             CrossS = spec.crossS;
             bool junction = _junction = spec.backS > 0f;
             BackS = junction ? spec.backS : CrossS * 2f - S;
             float crossB = junction ? BackS - 3.1f : CrossS;   // crossing on the far arm
+            Vector3 cp = Map.SampleRouteByDistance(CrossS, 0f, out Vector3 cf);
+            foreach (var j in junctions) if (j.Master == null && j.Guards(junction ? transform.position : cp, cf)) { Junction = j; break; }
+            if (Junction != null) Junction.SetMaster(this, transform.position, transform.forward, Map.SampleRouteByDistance(BackS, 0f, out _), junction);
             _approachTrigger = spec.plan == SignalPlan.TurnsRedOnApproach && !gm.FreeRide;
             _t = _approachTrigger ? 0f : phase;
             _prevFront = float.MaxValue;
@@ -110,13 +120,13 @@ namespace Cyclaw
             if (!junction)
             {
                 PaintStopLine(0f, -5.2f, -0.25f);
-                PaintStopLine(BackS - S, 0.25f, 5.2f);
+                if (Junction == null) PaintStopLine(BackS - S, 0.25f, 5.2f); // at a junction the other side stops beyond it
             }
             if (spec.paintZebra) PaintZebra(CrossS - S);
 
             float far = CrossS - S + 2.6f;
             BuildHead(AtKerb(far, -1f, 0.28f), 1f, 0f);
-            BuildHead(AtKerb(crossB - S - 2.6f, 1f, 0.28f), -1f, 180f);
+            if (junction || Junction == null) BuildHead(AtKerb(crossB - S - 2.6f, 1f, 0.28f), -1f, 180f);
             if (spec.plate >= 0)
             {
                 Vector3 mast = AtKerb(far, -1f, 0.28f);
@@ -175,11 +185,11 @@ namespace Cyclaw
             _walk.Add(CyclawMesh.Box("Walk", h, new Vector3(0, -0.16f, -0.1f), new Vector3(0.25f, 0.25f, 0.03f), 0.012f, Off).GetComponent<Renderer>());
         }
 
-        private static Material Off => _off != null ? _off : _off = CyclawPalette.GetLitMaterial("LampOff", CyclawPalette.Hex("#2A313C"), 0.7f);
+        public static Material Off => _off != null ? _off : _off = CyclawPalette.GetLitMaterial("LampOff", CyclawPalette.Hex("#2A313C"), 0.7f);
         private static Material Lamp(string key, Color c) => CyclawPalette.GetLitMaterial("Lamp_" + key, c, 0.6f, 0f, c * 3.2f);
-        private static Material LampGreen => Lamp("G", CyclawPalette.Hex("#12C9A0"));   // Japanese "blue" signals are blue-green
-        private static Material LampYellow => Lamp("Y", CyclawPalette.Hex("#FFB300"));
-        private static Material LampRed => Lamp("R", CyclawPalette.Hex("#FF2B2B"));
+        public static Material LampGreen => Lamp("G", CyclawPalette.Hex("#12C9A0"));   // Japanese "blue" signals are blue-green
+        public static Material LampYellow => Lamp("Y", CyclawPalette.Hex("#FFB300"));
+        public static Material LampRed => Lamp("R", CyclawPalette.Hex("#FF2B2B"));
 
         private void Apply()
         {
@@ -226,7 +236,7 @@ namespace Cyclaw
             foreach (var r in _dont) r.sharedMaterial = !walk && !flash && !(Color == SignalColor.Red && RedElapsed >= Red - 3.2f) ? LampRed : Off;
 
             if (D != _prevDir) { _prevDir = D; _prevFront = float.MaxValue; }
-            if (Gm.State == GameState.Playing && OnCourse && !Player.IsCrashed)
+            if (Gm.State == GameState.Playing && OnCourse && !Player.IsCrashed && (D > 0f || _junction || Junction == null))
             {
                 if (dist > -0.3f && dist < 46f) Announce(dist);
                 if (Color == SignalColor.Red && dist > -0.3f && dist < 8f && Player.CurrentSpeed < 0.35f) _waited = true;
